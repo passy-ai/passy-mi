@@ -27,6 +27,12 @@ One status item, no Dock icon, no account. Everything it knows is files under
 | Cards | Create a card, pick its connections, copy its key |
 | Settings | The endpoint URL, traces, export, and the app |
 
+## Install
+
+Download the latest DMG from [Releases](https://github.com/passy-ai/passy-mi/releases), drag
+Passy Mi into Applications, and open it. The build is signed ad hoc, not notarized, so the
+first launch needs Open Anyway in System Settings > Privacy & Security.
+
 ## Run it
 
 Needs macOS with the Xcode command line tools, and Go 1.26 or newer for the gateway. There is
