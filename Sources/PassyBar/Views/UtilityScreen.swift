@@ -123,9 +123,10 @@ struct UtilityScreen: View {
                         .frame(height: 1)
                 }
                 limitRow(row)
-                    // The allowance above a limit separates it from the one above;
-                    // above the first there is only the ring, which hands over.
-                    .padding(.top, index == 0 ? -8 : 0)
+                    // No pull-up above the first row. It put the row's hover fill flush
+                    // against the spend card, where the card's own edge and the fill read as
+                    // one shape. The row now starts with the same air the rule gives the rows
+                    // below it.
             }
         }
         // The rows sit a little in from the spend card, not inside it by three gutters.
