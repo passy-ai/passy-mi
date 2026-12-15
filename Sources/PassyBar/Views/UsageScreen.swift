@@ -252,10 +252,7 @@ struct UsageScreen: View {
                     total: model.tokenTotal,
                     on: model.hoveredStrip,
                     onHover: { inside in
-                        model.hoveredStrip = inside
-                        // The strip is above the plot. Entering it is a change of target, so
-                        // the chart's card must not stay open behind the strip's own card.
-                        if inside { model.hoveredBucket = nil }
+                        model.requestStrip(inside)
                     }
                 )
                 .padding(.top, 2)
@@ -1022,7 +1019,7 @@ private struct UsageTraceBar: View {
                 .onHover { inside in
                     if inside {
                         hold.enter(.card)
-                        model.hoveredTrace = request.id
+                        model.requestTrace(request.id, true)
                     } else {
                         hold.leave(.card)
                     }
@@ -1033,17 +1030,13 @@ private struct UsageTraceBar: View {
             .onHover { inside in
                 if inside {
                     hold.enter(.row)
-                    model.hoveredTrace = request.id
+                    model.requestTrace(request.id, true)
                 } else {
                     hold.leave(.row)
                 }
             }
             .onChange(of: hold.inside) { _, inside in
-                if inside {
-                    model.hoveredTrace = request.id
-                } else if model.hoveredTrace == request.id {
-                    model.hoveredTrace = nil
-                }
+                model.requestTrace(request.id, inside)
             }
     }
 

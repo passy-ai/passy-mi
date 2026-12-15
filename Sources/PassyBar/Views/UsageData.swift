@@ -881,6 +881,43 @@ final class UsageModel {
     /// tell whether the pointer came back before it fired.
     private var columnToken = 0
     private var cardToken = 0
+    /// One hover card at a time on this page too: a card that is still closing owns the
+    /// pointer, so the strip or trace behind it cannot open another card underneath.
+    @ObservationIgnored private let popupGate = PopupGate()
+
+    func requestPopup(_ id: String, _ inside: Bool) {
+        popupGate.request(id, inside)
+        applyPopup()
+    }
+
+    func requestStrip(_ inside: Bool) {
+        requestPopup("strip", inside)
+    }
+
+    func requestTrace(_ id: String, _ inside: Bool) {
+        requestPopup("trace:\(id)", inside)
+    }
+
+    private func applyPopup() {
+        let active = popupGate.active
+        if let active, active.hasPrefix("bucket:") {
+            hoveredBucket = Int(active.dropFirst("bucket:".count))
+            hoveredStrip = false
+            hoveredTrace = nil
+        } else if active == "strip" {
+            hoveredBucket = nil
+            hoveredStrip = true
+            hoveredTrace = nil
+        } else if let active, active.hasPrefix("trace:") {
+            hoveredBucket = nil
+            hoveredStrip = false
+            hoveredTrace = String(active.dropFirst("trace:".count))
+        } else {
+            hoveredBucket = nil
+            hoveredStrip = false
+            hoveredTrace = nil
+        }
+    }
 
     /// Keeps a bucket's card open while the pointer is in its column.
     ///
@@ -890,14 +927,21 @@ final class UsageModel {
     /// vanished while the pointer was still on its way into it.
     func holdBucket(_ index: Int) {
         columnToken += 1
+        let oldColumn = columnBucket
+        let oldCard = cardBucket
         columnBucket = index
         // A different column means the old card is no longer on screen; its exit cannot be
         // relied on to arrive, so its hold ends here instead of lingering.
         if cardBucket != index { cardBucket = nil }
-        // The token strip's card sits above the plot and must not stay on while the chart
-        // below it is the target.
-        hoveredStrip = false
-        hoveredBucket = index
+        // The new request goes in before the old one is withdrawn, so the gate hands the card
+        // to this column, not to an older popup that happens to still be inside its exit grace.
+        requestPopup("bucket:\(index)", true)
+        if let oldCard, oldCard != index, cardBucket != oldCard {
+            requestPopup("bucket:\(oldCard)", false)
+        }
+        if let oldColumn, oldColumn != index, columnBucket != oldColumn, cardBucket != oldColumn {
+            requestPopup("bucket:\(oldColumn)", false)
+        }
     }
 
     /// Releases the column's hold once the pointer has been away from it for a moment.
@@ -915,9 +959,12 @@ final class UsageModel {
     /// Keeps a bucket's card open while the pointer is on the card itself.
     func holdCard(_ index: Int) {
         cardToken += 1
+        let oldCard = cardBucket
         cardBucket = index
-        hoveredStrip = false
-        hoveredBucket = index
+        requestPopup("bucket:\(index)", true)
+        if let oldCard, oldCard != index, cardBucket != oldCard, columnBucket != oldCard {
+            requestPopup("bucket:\(oldCard)", false)
+        }
     }
 
     /// Releases the card's own hold. The column's hold takes over when the pointer went back
@@ -932,11 +979,11 @@ final class UsageModel {
         }
     }
 
-    /// Closes the bucket only when neither the column nor the card still holds it, and only
-    /// while it is still the bucket on screen. A newer column has already set a new one.
+    /// Closes the bucket only when neither the column nor the card still holds it. A newer
+    /// column has already replaced the request, so a stale release cannot close it.
     private func settleBucket(_ index: Int) {
-        guard hoveredBucket == index, columnBucket == nil, cardBucket == nil else { return }
-        hoveredBucket = nil
+        guard columnBucket != index, cardBucket != index else { return }
+        requestPopup("bucket:\(index)", false)
     }
     /// The summary strip.
     var hoveredStrip = false
@@ -989,6 +1036,9 @@ final class UsageModel {
         if let model { self.selectedModels = [model] }
         if let open { self.openRow = open }
         self.applyTip(tip)
+        popupGate.onChange = { [weak self] in
+            self?.applyPopup()
+        }
     }
 
     /// The states a pointer creates, which no capture can click. Kept here rather than in the

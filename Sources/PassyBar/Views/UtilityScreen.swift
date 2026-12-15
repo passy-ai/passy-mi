@@ -317,7 +317,7 @@ private struct SpendCard: View {
                     guard let next = UsageRange(rawValue: value) else { return }
                     // The slices are keyed by model, and a new window is a new list: a
                     // highlighted slice that is not in it would dim the whole column.
-                    model.hoveredSlice = nil
+                    model.dismissPopup()
                     model.range = next
                 }
             )
@@ -347,7 +347,7 @@ private struct SpendCard: View {
                 compact: true,
                 onChange: { value in
                     // A new cut is a new list: the row the pointer was over is not in it.
-                    model.hoveredSlice = nil
+                    model.dismissPopup()
                     model.cut = UtilityCut(rawValue: value) ?? .model
                 }
             )
@@ -411,7 +411,7 @@ private struct SpendCard: View {
                     let lit = hoveredId == slice.id
                     let dim = hoveredId != nil && !lit
                     Button {
-                        model.hoveredSlice = lit ? nil : slice.id
+                        model.requestSliceLegend(slice.id, !lit)
                     } label: {
                         // Centre, not baseline: a 7pt square pinned to a baseline sits a
                         // little high, and the label read as floating above its own colour.
@@ -461,11 +461,7 @@ private struct SpendCard: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { inside in
-                        if inside {
-                            model.hoveredSlice = slice.id
-                        } else if model.hoveredSlice == slice.id {
-                            model.hoveredSlice = nil
-                        }
+                        model.requestSliceLegend(slice.id, inside)
                     }
                 }
             }
@@ -497,6 +493,10 @@ private final class PaletteMemo {
 private struct UtilityRing: View {
     @Environment(\.passyTheme) private var theme
     var model: UtilityModel
+    /// The arc whose source was last requested. Kept here rather than read back from the
+    /// gate because the arc can be pending behind another card, and its exit still has to
+    /// cancel that request.
+    @State private var arcSlice: String?
 
     /// 110pt of box around a ring that is fatter than it used to be: the instrument was
     /// taking a third of the card for the same information, so the box shrinks while the
@@ -573,8 +573,22 @@ private struct UtilityRing: View {
         // pointer lands when it aims at a boundary.
         .onContinuousHover { phase in
             switch phase {
-            case let .active(point): model.hoveredSlice = slice(at: point)?.id
-            case .ended: model.hoveredSlice = nil
+            case let .active(point):
+                let next = slice(at: point)?.id
+                guard next != arcSlice else { return }
+                let old = arcSlice
+                arcSlice = next
+                if let next {
+                    model.requestSliceArc(next, true)
+                }
+                if let old, old != next {
+                    model.requestSliceArc(old, false)
+                }
+            case .ended:
+                if let old = arcSlice {
+                    model.requestSliceArc(old, false)
+                }
+                arcSlice = nil
             }
         }
         .overlay(alignment: .topLeading) {
@@ -720,12 +734,11 @@ private struct UtilityLimitRow: View {
                     UtilityWindowLine(
                         window: window,
                         pinned: open,
+                        cardOpen: model.hoveredTip == "\(row.id):\(window.id)",
                         preview: model.previewTip == "\(row.id):\(window.id)",
                         palette: model.palette,
                         onTipOpen: { inside in
-                            let key = "\(row.id):\(window.id)"
-                            if inside { model.hoveredTip = key }
-                            else if model.hoveredTip == key { model.hoveredTip = nil }
+                            model.requestPopup("\(row.id):\(window.id)", inside)
                         }
                     )
                     // The card crosses the line below this one, so this line is drawn after it.
@@ -982,6 +995,9 @@ private struct UtilityWindowLine: View {
     @Environment(\.passyTheme) private var theme
     var window: UtilityWindow
     var pinned: Bool
+    /// The gate's answer, not this row's own hold: another card may still be closing, and its
+    /// background has to stay the only target until it is gone.
+    var cardOpen = false
     var preview = false
     /// The page's colours, so a model is the same colour in this bar and in the ring above it.
     var palette: [String: Color] = [:]
@@ -991,7 +1007,7 @@ private struct UtilityWindowLine: View {
     /// crossing a 2pt gap between the label and its bar closed the card and opened it again.
     @State private var hold = HoverHold()
 
-    private var hovering: Bool { hold.inside }
+    private var hovering: Bool { cardOpen }
 
     private var tokens: Double { window.models.reduce(0) { $0 + $1.tokens } }
 
@@ -1112,7 +1128,7 @@ private struct UtilityWindowLine: View {
         }
         // The lift follows the held state, not the raw pointer: a card that has been entered
         // must not drop behind the rows it crosses while it is being read.
-        .onChange(of: hovering) { _, open in
+        .onChange(of: hold.inside) { _, open in
             onTipOpen(open)
         }
     }
@@ -1129,7 +1145,8 @@ private struct UtilityMonthLine: View {
     /// The month has no limit behind it, so there is no bar to hang a card off and no
     /// percentage to read: it is a line of figures, and the card is the line's own. That is
     /// also what made opening a row whose only allowance is weekly look like opening nothing.
-    private var open: Bool { hold.inside || model.previewTip == "\(rowID):month" }
+    private var key: String { "\(rowID):month" }
+    private var open: Bool { model.shownTip == key }
     private var empty: Bool { month.models.isEmpty && month.spent <= 0 }
 
     var body: some View {
@@ -1202,22 +1219,20 @@ private struct UtilityMonthLine: View {
         .onHover { inside in
             if inside {
                 hold.enter(.row)
-                model.hoveredTip = "\(rowID):month"
+                model.requestPopup(key, true)
             } else {
                 hold.leave(.row)
             }
         }
         .onChange(of: hold.inside) { _, inside in
-            let key = "\(rowID):month"
-            if inside { model.hoveredTip = key }
-            else if model.hoveredTip == key { model.hoveredTip = nil }
+            model.requestPopup(key, inside)
         }
         .overlay(alignment: .topLeading) {
             UtilityCardChrome(open: open) { card }
                 .onHover { inside in
                     if inside {
                         hold.enter(.card)
-                        model.hoveredTip = "\(rowID):month"
+                        model.requestPopup(key, true)
                     } else {
                         hold.leave(.card)
                     }
@@ -1315,7 +1330,8 @@ private struct UtilityBalanceLine: View {
         return min(100, Int((row.spent / limit * 100).rounded()))
     }
     private var label: String { capped ? "Balance" : "Usage" }
-    private var hovering: Bool { hold.inside }
+    private var key: String { "\(row.id):balance" }
+    private var hovering: Bool { model.hoveredTip == key }
 
     /// A subscription row with no window and no cap is a plan this app could not read: the
     /// vendor was not signed in on this machine, or it refused. Drawing "0%" there said the
@@ -1400,15 +1416,13 @@ private struct UtilityBalanceLine: View {
                         preview: preview,
                         composition: !capped,
                         onOpenChange: { inside in
-                            let key = "\(row.id):balance"
-                            if inside { model.hoveredTip = key }
-                            else if model.hoveredTip == key { model.hoveredTip = nil }
+                            model.requestPopup(key, inside)
                         },
                         // The card is part of the target, so the pointer can rest on its list.
                         onCardHover: { inside in
                             if inside {
                                 hold.enter(.card)
-                                model.hoveredTip = "\(row.id):balance"
+                                model.requestPopup(key, true)
                             } else {
                                 hold.leave(.card)
                             }
@@ -1456,15 +1470,13 @@ private struct UtilityBalanceLine: View {
         .onHover { inside in
             if inside {
                 hold.enter(.row)
-                model.hoveredTip = "\(row.id):balance"
+                model.requestPopup(key, true)
             } else {
                 hold.leave(.row)
             }
         }
-        .onChange(of: hovering) { _, inside in
-            let key = "\(row.id):balance"
-            if inside { model.hoveredTip = key }
-            else if model.hoveredTip == key { model.hoveredTip = nil }
+        .onChange(of: hold.inside) { _, inside in
+            model.requestPopup(key, inside)
         }
         // The timer is not the authority on what was typed: a row that closes, scrolls away
         // or swaps tabs still lands the last figure. Straight to the store, because a view on
@@ -2175,6 +2187,10 @@ final class UtilityModel {
     /// The slice a pointer is on, from either drawing: the arc or its row in the list.
     var hoveredSlice: String?
 
+    /// Every hover card on this page goes through one gate: while one is up, another cannot
+    /// open, whatever bar sits behind it. A card that is closing still counts as up.
+    @ObservationIgnored private let popupGate = PopupGate()
+
     /// The gauge whose card is open, as `row:window`, `row:month` or `row:balance`.
     ///
     /// A card hangs off its bar and crosses the line below it, so the row that owns it has to
@@ -2185,6 +2201,45 @@ final class UtilityModel {
     /// The card that is drawn right now: the pointer's, or a capture's stand-in. Both have to
     /// lift the same way, or a screenshot of an open card is a screenshot of the bug.
     var shownTip: String? { hoveredTip ?? previewTip }
+
+    func requestPopup(_ id: String, _ inside: Bool) {
+        popupGate.request(id, inside)
+        applyPopup()
+    }
+
+    /// The ring's two drawings are separate sources: moving from a legend row onto its arc
+    /// hands the card over without either source's exit closing the other's request.
+    func requestSliceArc(_ id: String, _ inside: Bool) {
+        requestPopup("ringArc:\(id)", inside)
+    }
+
+    func requestSliceLegend(_ id: String, _ inside: Bool) {
+        requestPopup("ringLegend:\(id)", inside)
+    }
+
+    /// Closes whatever is up, for a filter change that replaces the rows the card was describing.
+    func dismissPopup() {
+        popupGate.dismiss()
+        applyPopup()
+    }
+
+    private func applyPopup() {
+        let active = popupGate.active
+        if let active {
+            if active.hasPrefix("ringArc:") {
+                hoveredSlice = String(active.dropFirst("ringArc:".count))
+                hoveredTip = nil
+                return
+            }
+            if active.hasPrefix("ringLegend:") {
+                hoveredSlice = String(active.dropFirst("ringLegend:".count))
+                hoveredTip = nil
+                return
+            }
+        }
+        hoveredSlice = nil
+        hoveredTip = active
+    }
 
     var arranging = false
     /// Rows the person hid, restored before the first frame. Keeping them in `@State` alone
@@ -2520,6 +2575,9 @@ final class UtilityModel {
         self.previewCap = cap
         if let card { cardSel = [card] }
         if let model { modelSel = [model] }
+        popupGate.onChange = { [weak self] in
+            self?.applyPopup()
+        }
 
     }
 
@@ -2548,7 +2606,7 @@ final class UtilityModel {
         cardSel = []
         providerSel = []
         modelSel = []
-        hoveredSlice = nil
+        dismissPopup()
     }
 
     private var visible: [UtilityContribution] {
