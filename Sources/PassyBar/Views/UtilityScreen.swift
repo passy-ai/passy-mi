@@ -923,21 +923,56 @@ private struct UtilityLimitRow: View {
 /// arriving anywhere on the pair cancels it.
 @Observable
 final class HoverHold {
-    private(set) var inside = false
-    private var token = 0
-
-    func enter() {
-        token += 1
-        inside = true
+    /// A row and its card are two targets with one hold. They are kept apart because moving
+    /// from the row onto the card can deliver the card's enter *before* the row's exit: with
+    /// one counter, that later exit closed the card after the delay while the pointer was
+    /// still on it, and the bar behind the card opened its own popup.
+    enum Zone {
+        case row
+        case card
     }
 
-    func leave(after delay: TimeInterval = 0.4) {
-        token += 1
-        let current = token
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.token == current else { return }
-            self.inside = false
+    private(set) var inside = false
+    private var rowInside = false
+    private var cardInside = false
+    private var rowToken = 0
+    private var cardToken = 0
+
+    func enter(_ zone: Zone = .row) {
+        switch zone {
+        case .row:
+            rowToken += 1
+            rowInside = true
+        case .card:
+            cardToken += 1
+            cardInside = true
         }
+        sync()
+    }
+
+    func leave(_ zone: Zone = .row, after delay: TimeInterval = 0.4) {
+        switch zone {
+        case .row:
+            rowToken += 1
+            let current = rowToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.rowToken == current else { return }
+                self.rowInside = false
+                self.sync()
+            }
+        case .card:
+            cardToken += 1
+            let current = cardToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.cardToken == current else { return }
+                self.cardInside = false
+                self.sync()
+            }
+        }
+    }
+
+    private func sync() {
+        inside = rowInside || cardInside
     }
 }
 
@@ -1017,9 +1052,12 @@ private struct UtilityWindowLine: View {
                 onOpenChange: onTipOpen,
                 onCardHover: { inside in
                     if inside {
-                        hold.enter()
+                        hold.enter(.card)
+                        // A re-entry inside the grace period leaves `inside` true, so the
+                        // onChange below would not fire; the active row is set on every enter.
+                        onTipOpen(true)
                     } else {
-                        hold.leave()
+                        hold.leave(.card)
                     }
                 }
             ) {
@@ -1066,9 +1104,10 @@ private struct UtilityWindowLine: View {
         .contentShape(Rectangle())
         .onHover { inside in
             if inside {
-                hold.enter()
+                hold.enter(.row)
+                onTipOpen(true)
             } else {
-                hold.leave()
+                hold.leave(.row)
             }
         }
         // The lift follows the held state, not the raw pointer: a card that has been entered
@@ -1162,9 +1201,10 @@ private struct UtilityMonthLine: View {
         .contentShape(Rectangle())
         .onHover { inside in
             if inside {
-                hold.enter()
+                hold.enter(.row)
+                model.hoveredTip = "\(rowID):month"
             } else {
-                hold.leave()
+                hold.leave(.row)
             }
         }
         .onChange(of: hold.inside) { _, inside in
@@ -1176,9 +1216,10 @@ private struct UtilityMonthLine: View {
             UtilityCardChrome(open: open) { card }
                 .onHover { inside in
                     if inside {
-                        hold.enter()
+                        hold.enter(.card)
+                        model.hoveredTip = "\(rowID):month"
                     } else {
-                        hold.leave()
+                        hold.leave(.card)
                     }
                 }
         }
@@ -1365,7 +1406,12 @@ private struct UtilityBalanceLine: View {
                         },
                         // The card is part of the target, so the pointer can rest on its list.
                         onCardHover: { inside in
-                            if inside { hold.enter() } else { hold.leave() }
+                            if inside {
+                                hold.enter(.card)
+                                model.hoveredTip = "\(row.id):balance"
+                            } else {
+                                hold.leave(.card)
+                            }
                         }
                     ) {
                         UtilityTipCard(
@@ -1408,7 +1454,12 @@ private struct UtilityBalanceLine: View {
         // The row is the target, as on the other two: the label and the bar share one hover,
         // so crossing from one to the other does not close the card and open it again.
         .onHover { inside in
-            if inside { hold.enter() } else { hold.leave() }
+            if inside {
+                hold.enter(.row)
+                model.hoveredTip = "\(row.id):balance"
+            } else {
+                hold.leave(.row)
+            }
         }
         .onChange(of: hovering) { _, inside in
             let key = "\(row.id):balance"
@@ -1797,9 +1848,11 @@ private struct UtilityCardChrome<Card: View>: View {
             .offset(x: 8)
             .alignmentGuide(.top) { $0[.bottom] + 6 }
             .opacity(open ? 1 : 0)
-            // A card is part of its target, not a picture of it: the pointer has to be able
+            // The card is part of its target, not a picture of it: the pointer has to be able
             // to rest on it and the wheel has to reach the list inside it. Closed it stays out
-            // of the way of whatever bar sits under it.
+            // of the way of whatever bar sits under it. The whole rectangle counts, corners
+            // included, so the bar behind a rounded corner cannot open its own card.
+            .contentShape(Rectangle())
             .allowsHitTesting(open)
     }
 }

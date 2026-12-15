@@ -416,17 +416,61 @@ struct PassyBarView: View {
         // The Cards page draws the document's cards, not a seed: a card made in an earlier
         // session is still the key an agent is presenting, so it has to be on the page.
         .onChange(of: gateway.settings.cards) { _, _ in
-            cards.load(gateway.settings.cards ?? [], providers: gateway.settings.providers ?? [])
+            loadCards()
         }
         // A provider added on Connections is a choice the card editor has to offer, and the
         // reason a card created from the flow opens with its providers tickable.
         .onChange(of: gateway.settings.providers) { _, _ in
-            cards.load(gateway.settings.cards ?? [], providers: gateway.settings.providers ?? [])
+            loadCards()
+        }
+        // A subscription's plan lives in the gateway's provider answer, not in the document.
+        // It arrives with the same poll the Utility page reads, so the card editor's second
+        // line has to follow it rather than stay on the bare account.
+        .onChange(of: planSignature) { _, _ in
+            loadCards()
         }
         .task {
             while gateway.port == nil { try? await Task.sleep(for: .milliseconds(120)) }
-            cards.load(gateway.settings.cards ?? [], providers: gateway.settings.providers ?? [])
+            loadCards()
         }
+    }
+
+    /// The plan the gateway last read for each connection, as a value that changes only when
+    /// one of them does. The poll replaces the dictionary on every pass, so the dictionary
+    /// itself would reload the cards on every pass.
+    private var planSignature: String {
+        let live = store.providers
+            .map { "\($0.id):\($0.plan ?? "")" }
+            .sorted()
+            .joined(separator: ",")
+        let plans = store.planProviders
+            .map { "\($0.key):\($0.value.plan ?? "")" }
+            .sorted()
+            .joined(separator: ",")
+        return live + "|" + plans
+    }
+
+    /// The cards page, with the provider list's second line: a subscription's plan and the
+    /// address it spends, or a key's last four. The plan is not in the settings document, so
+    /// it is read from the gateway's own provider answer, the same one the Utility page uses.
+    private func loadCards() {
+        let live = Dictionary(
+            store.providers.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        cards.load(
+            gateway.settings.cards ?? [],
+            providers: gateway.settings.providers ?? [],
+            plan: { key in
+                if let row = live[key] {
+                    if let plan = row.plan, !plan.trimmingCharacters(in: .whitespaces).isEmpty {
+                        return plan
+                    }
+                    return store.planEntry(for: row.provider)?.plan
+                }
+                return store.planEntry(for: key)?.plan
+            }
+        )
     }
 
     /// The panel as every page knows it: a title with the destinations beside it, then the

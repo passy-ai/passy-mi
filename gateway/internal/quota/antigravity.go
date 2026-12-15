@@ -436,6 +436,15 @@ func (r *AntigravityReader) now() time.Time {
 	return time.Now()
 }
 
+// Project names the Cloud project the plan bills. The generation path needs the same
+// answer the quota read does, and it has to ask the same way: the reader sends the client
+// family, the metadata and the API-client header the backend recognises. Asking with a
+// different body is what left the envelope without a project, and the backend answered
+// that with 429 "Resource has been exhausted" rather than with its real complaint.
+func (r *AntigravityReader) Project(token string) (string, error) {
+	return r.project(token)
+}
+
 // project asks the plan which Cloud project the quota belongs to.
 //
 // The quota route is refused with `403 PERMISSION_DENIED (#3501 "You do not have a valid

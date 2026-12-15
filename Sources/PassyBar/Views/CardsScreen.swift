@@ -194,7 +194,14 @@ struct CardsScreen: View {
                             if let onCreate {
                                 Task {
                                     let persisted = await onCreate(saved)
+                                    // The record the gateway minted replaces the draft this
+                                    // page drew under a placeholder id and a key the gateway
+                                    // never saw. Looking it up by the new id found nothing,
+                                    // so the draft stayed on screen with a dead key until a
+                                    // reload happened to replace the whole list.
+                                    model.replace(saved.id, with: persisted)
                                     model.update(persisted)
+                                    if openID == saved.id { openID = persisted.id }
                                 }
                             }
                         },
@@ -1179,17 +1186,22 @@ final class CardsModel {
 
     /// The gateway's cards, as the page draws them. Called whenever the document reloads, so a
     /// card written by an earlier session is on the page instead of only in the file.
-    func load(_ cards: [GatewaySettings.Card], providers: [GatewaySettings.Provider]) {
+    func load(
+        _ cards: [GatewaySettings.Card],
+        providers: [GatewaySettings.Provider],
+        plan: (String) -> String? = { _ in nil }
+    ) {
         // One choice per connection, by id. This deduplicated by slug, which hid every
         // second connection of the same vendor: a second custom endpoint, a second Codex
         // URL and a second Claude login were all collapsed into the one row that was already
         // there, so a card could never be scoped to the connection that was just added.
-        // One builder for both pages: a subscription's second line is the address it is
-        // signed in as, a key's is its last four characters, and neither repeats the name.
+        // One builder for both pages: a subscription's second line is the plan with its
+        // address, a key's is its last four characters, and neither repeats the name. The
+        // plan is read from the gateway beside the document, which does not keep it.
         if Sample.enabled {
             providerChoices = CardsModel.seededProviderChoices
         } else {
-            providerChoices = ProviderChoice.from(providers)
+            providerChoices = ProviderChoice.from(providers, plan: plan)
         }
         // The file stores provider ids and this page now says so: the mapping through the
         // vendor slug turned every saved card into a list of slugs the gateway never
@@ -1320,19 +1332,34 @@ struct ProviderChoice: Identifiable, Equatable {
     /// One choice per connection, by id. This mapping lives here rather than in a page
     /// because two pages draw it: the Cards page and the flow's Create your Card, which used
     /// to fall back to a fixed reference set and offer providers the install does not have.
-    static func from(_ providers: [GatewaySettings.Provider]) -> [ProviderChoice] {
+    static func from(
+        _ providers: [GatewaySettings.Provider],
+        plan: (String) -> String? = { _ in nil }
+    ) -> [ProviderChoice] {
         // One row per connection, keyed by its id. The same connection reached this list twice
         // once and the card offered "Passy" beside itself, which reads as two accounts being
         // spent when there is one.
         var seen = Set<String>()
         let unique = providers.filter { seen.insert($0.id).inserted }
         return unique.map { provider in
-            let account = provider.account ?? ""
+            let account = (provider.account ?? "").trimmingCharacters(in: .whitespaces)
+            let tail = (provider.tail ?? "").trimmingCharacters(in: .whitespaces)
+            let stored = (provider.plan ?? "").trimmingCharacters(in: .whitespaces)
+            let read = (plan(provider.id) ?? plan(provider.kind) ?? "")
+                .trimmingCharacters(in: .whitespaces)
+            let tier = stored.isEmpty ? read : stored
             let detail: String
             if !account.isEmpty {
-                detail = account
-            } else if let tail = provider.tail, !tail.isEmpty {
-                detail = "key …\(tail)"
+                // The plan first, the address after: "Pro (me@example.com)", the same line
+                // the Utility page draws. A subscription with no plan yet still says whose.
+                detail = tier.isEmpty
+                    ? account
+                    : "\(tier.prefix(1).uppercased() + tier.dropFirst()) (\(account))"
+            } else if !tail.isEmpty {
+                // The hidden characters, then the four that show. The word "key" named the
+                // shape of the credential, not whose it is, and the row already leads with
+                // the connection.
+                detail = "••••" + tail
             } else {
                 detail = provider.auth == "oauth" ? "Subscription" : "Per-usage"
             }

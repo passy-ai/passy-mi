@@ -251,7 +251,12 @@ struct UsageScreen: View {
                     kinds: model.kinds,
                     total: model.tokenTotal,
                     on: model.hoveredStrip,
-                    onHover: { model.hoveredStrip = $0 }
+                    onHover: { inside in
+                        model.hoveredStrip = inside
+                        // The strip is above the plot. Entering it is a change of target, so
+                        // the chart's card must not stay open behind the strip's own card.
+                        if inside { model.hoveredBucket = nil }
+                    }
                 )
                 .padding(.top, 2)
             }
@@ -366,6 +371,10 @@ struct UsageTokenTrace: View {
     var total: Double
     var on: Bool
     var onHover: (Bool) -> Void
+    /// The strip and its card are two targets with one hold, for the same reason the chart's
+    /// column and card are: the card hangs above the strip with a gap between, so the pointer
+    /// leaves the strip before it reaches the card.
+    @State private var hold = HoverHold()
 
     private var shares: [Int] { UsageFormat.percents(kinds.map(\.value), total: total) }
 
@@ -387,11 +396,31 @@ struct UsageTokenTrace: View {
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
                 .compositingGroup()
                 .opacity(on ? 1 : 0)
-                .allowsHitTesting(false)
+                // The card counts as its own target while it is on screen, so the plot behind
+                // it cannot open a card of its own when the pointer crosses onto it.
+                .allowsHitTesting(on)
+                .onHover { inside in
+                    if inside {
+                        hold.enter(.card)
+                        onHover(true)
+                    } else {
+                        hold.leave(.card)
+                    }
+                }
             }
             .padding(.vertical, 7)
             .contentShape(Rectangle())
-            .onHover { onHover($0) }
+            .onHover { inside in
+                if inside {
+                    hold.enter(.row)
+                    onHover(true)
+                } else {
+                    hold.leave(.row)
+                }
+            }
+            .onChange(of: hold.inside) { _, inside in
+                onHover(inside)
+            }
     }
 }
 
@@ -584,9 +613,9 @@ private struct UsageChart: View {
         // being scrolled.
         .onHover { inside in
             if inside {
-                model.holdBucket(index)
+                model.holdCard(index)
             } else {
-                model.releaseBucket(index)
+                model.releaseCard(index)
             }
         }
     }
@@ -699,6 +728,10 @@ struct UsageTipCard<Content: View, Footer: View>: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(PageStyle.rule(theme), lineWidth: 0.5)
         }
+        // The card's whole rectangle belongs to the card. Without this the rounded corners
+        // were holes through which the strip behind could still be hovered, which opened its
+        // card while this one was open.
+        .contentShape(Rectangle())
     }
 }
 
@@ -957,6 +990,10 @@ private struct UsageTraceBar: View {
     @Environment(\.passyTheme) private var theme
     var request: UsageRequest
     var model: UsageModel
+    /// The bar and its card are two targets with one hold: the card hangs above the bar and
+    /// crosses the row above, so a pointer crossing onto it must keep this trace open and
+    /// must not let the trace behind the card open its own.
+    @State private var hold = HoverHold()
 
     private var leaves: [UsageSpan] { request.spans.leaves }
     private var total: Double { max(1, leaves.reduce(0) { $0 + $1.ms }) }
@@ -981,12 +1018,32 @@ private struct UsageTraceBar: View {
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
                 .compositingGroup()
                 .opacity(on ? 1 : 0)
-                .allowsHitTesting(false)
+                .allowsHitTesting(on)
+                .onHover { inside in
+                    if inside {
+                        hold.enter(.card)
+                        model.hoveredTrace = request.id
+                    } else {
+                        hold.leave(.card)
+                    }
+                }
             }
             .padding(.vertical, 7)
             .contentShape(Rectangle())
             .onHover { inside in
-                model.hoveredTrace = inside ? request.id : (model.hoveredTrace == request.id ? nil : model.hoveredTrace)
+                if inside {
+                    hold.enter(.row)
+                    model.hoveredTrace = request.id
+                } else {
+                    hold.leave(.row)
+                }
+            }
+            .onChange(of: hold.inside) { _, inside in
+                if inside {
+                    model.hoveredTrace = request.id
+                } else if model.hoveredTrace == request.id {
+                    model.hoveredTrace = nil
+                }
             }
     }
 

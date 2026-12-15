@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -12,11 +15,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	sdkauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	sdk "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 
 	"github.com/mnfst/llm-gateway/internal/limits"
 	"github.com/mnfst/llm-gateway/internal/oauth"
+	"github.com/mnfst/llm-gateway/internal/quota"
 	"github.com/mnfst/llm-gateway/internal/settings"
 )
 
@@ -31,9 +36,9 @@ import (
 const (
 	antigravityGeneratePath = "/v1internal:generateContent"
 	antigravityStreamPath   = "/v1internal:streamGenerateContent"
-	antigravityCodeAssist   = "/v1internal:loadCodeAssist"
-	// antigravityUserAgent is what the envelope announces. The client family matters to the
-	// backend; nothing else about this request tries to look like another client.
+	// antigravityUserAgent is the client name inside the envelope. The HTTP User-Agent is a
+	// different thing: it has to carry the full `antigravity/hub/...` family string the
+	// reference client sends, because the backend serves its allowance by client family.
 	antigravityUserAgent = "antigravity"
 )
 
@@ -64,7 +69,8 @@ func (s *Server) forwardAntigravity(w http.ResponseWriter, r *http.Request, st *
 	if stream {
 		path = antigravityStreamPath + "?alt=sse"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, antigravityURL(st.provider.BaseURL, path), bytes.NewReader(envelope))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		antigravityURL(antigravityGenerationBase(st.provider.BaseURL), path), bytes.NewReader(envelope))
 	if err != nil {
 		http.Error(w, `{"error":{"message":"could not build the upstream request"}}`, http.StatusBadGateway)
 		st.finish(limits.Record{}, http.StatusBadGateway)
@@ -173,11 +179,50 @@ func antigravityEnvelope(translated []byte, model, project string) []byte {
 		doc["project"] = project
 	}
 	doc["userAgent"] = antigravityUserAgent
+
+	// The reference client names each call and its session. They are part of the
+	// envelope the backend is known to serve, not decoration.
+	image := strings.Contains(model, "image")
+	requestType := "agent"
+	if image {
+		requestType = "image_gen"
+	}
+	if _, ok := doc["requestType"]; !ok {
+		doc["requestType"] = requestType
+	}
+	if image {
+		if _, ok := doc["requestId"]; !ok {
+			doc["requestId"] = fmt.Sprintf("image_gen/%d/%s/12", time.Now().UnixMilli(), uuid.NewString())
+		}
+	} else {
+		if _, ok := doc["requestId"]; !ok {
+			doc["requestId"] = "agent-" + uuid.NewString()
+		}
+	}
+	if !image {
+		if request, ok := doc["request"].(map[string]any); ok {
+			if _, exists := request["sessionId"]; !exists {
+				request["sessionId"] = antigravitySessionID()
+			}
+		}
+	}
+
 	wrapped, err := json.Marshal(doc)
 	if err != nil {
 		return translated
 	}
 	return wrapped
+}
+
+// antigravitySessionID is a session name in the form the reference client sends: a dash
+// followed by a 63-bit number. The backend groups calls by it.
+func antigravitySessionID() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return fmt.Sprintf("-%d", time.Now().UnixNano()%9_000_000_000_000_000_000)
+	}
+	value := int64(binary.BigEndian.Uint64(buf[:]) & 0x7fffffffffffffff)
+	return fmt.Sprintf("-%d", value%9_000_000_000_000_000_000)
 }
 
 // antigravityUnwrap returns the Gemini call inside Cloud Code Assist's answer envelope.
@@ -198,14 +243,28 @@ func antigravityURL(base, path string) string {
 	return strings.TrimRight(base, "/") + path
 }
 
+// antigravityGenerationBase is the Cloud Code host a consumer login generates on.
+//
+// The connection stores the product host (`cloudcode-pa.googleapis.com`), and that host
+// answers a consumer generation with 429 "Resource has been exhausted", which reads as an
+// emptied plan. The reference client sends consumer traffic to the daily host and honors
+// only an explicit custom base; the quota and project reads work on both, which is why the
+// plan looked healthy while generation refused. A base the person set themselves is kept.
+func antigravityGenerationBase(base string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(base), "/")
+	switch trimmed {
+	case "", "https://cloudcode-pa.googleapis.com", "https://daily-cloudcode-pa.googleapis.com":
+		return "https://daily-cloudcode-pa.googleapis.com"
+	default:
+		return trimmed
+	}
+}
+
 func antigravityHeaders(req *http.Request, credential *oauth.Credential) {
 	req.Header.Set("authorization", "Bearer "+credential.Access)
 	req.Header.Set("content-type", "application/json")
 	req.Header.Set("accept", "text/event-stream, application/json")
-	req.Header.Set("user-agent", antigravityUserAgent)
-	if credential.Account != "" {
-		req.Header.Set("x-activity-source", "antigravity")
-	}
+	req.Header.Set("user-agent", sdkauth.AntigravityUserAgent())
 }
 
 // antigravityProjects caches the project id per connection.
@@ -220,9 +279,11 @@ var antigravityProjects = struct {
 
 // antigravityProject asks the plan which project this credential belongs to.
 //
-// An empty answer is not fatal — the envelope is still sent with whatever the CNCF call
-// produced — because the alternative is refusing to try at all when the lookup service is
-// having a bad minute.
+// The answer comes from the same reader the quota page uses: it sends the client family,
+// the metadata and the API-client header the backend recognises. The generation path had
+// its own lookup with the wrong metadata, so it went without a project; now there is one
+// source for it. An empty answer is still not fatal: the envelope is sent with what we
+// have and the backend's own refusal is what the caller sees.
 func (s *Server) antigravityProject(ctx context.Context, provider settings.Provider, credential *oauth.Credential) string {
 	if credential == nil {
 		return ""
@@ -234,53 +295,20 @@ func (s *Server) antigravityProject(ctx context.Context, provider settings.Provi
 		return cached
 	}
 
-	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	body := bytes.NewReader([]byte(`{"metadata":{"pluginType":"GEMINI"}}`))
-	req, err := http.NewRequestWithContext(lookupCtx, http.MethodPost,
-		antigravityURL(provider.BaseURL, antigravityCodeAssist), body)
-	if err != nil {
-		return ""
-	}
-	antigravityHeaders(req, credential)
-
-	res, err := sharedTransport().RoundTrip(req)
+	reader := quota.NewAntigravityReader()
+	reader.Base = provider.BaseURL
+	project, err := reader.Project(credential.Access)
 	if err != nil {
 		s.log.Printf("antigravity project lookup failed provider=%s: %v", provider.Name, err)
 		return ""
 	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return ""
-	}
-	var payload struct {
-		Project any `json:"cloudaicompanionProject"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&payload); err != nil {
-		return ""
-	}
-	project := antigravityProjectID(payload.Project)
+	project = strings.TrimSpace(project)
 	if project != "" {
 		antigravityProjects.Lock()
 		antigravityProjects.byKey[provider.KeyID] = project
 		antigravityProjects.Unlock()
 	}
 	return project
-}
-
-// antigravityProjectID reads a project id that arrives as a string on one plan and as an
-// object on another.
-func antigravityProjectID(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return typed
-	case map[string]any:
-		if id, ok := typed["id"].(string); ok {
-			return id
-		}
-	}
-	return ""
 }
 
 // antigravityModelCache holds the last catalogue a plan named, per connection.

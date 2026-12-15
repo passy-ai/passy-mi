@@ -213,6 +213,18 @@ func send(req *http.Request, credential Credential) (Credential, error) {
 // signal, so this is a fact to keep current rather than a constant to forget.
 const claudeCLIUserAgent = "claude-cli/2.1.321 (external, cli)"
 
+// ClaudeBillingLine is the attribution line Anthropic's plan endpoint expects inside the
+// system prompt of a request made on a Claude subscription. Claude Code writes it itself;
+// an endpoint request without it answers 429 "Error", which reads as an exhausted plan, so
+// the gateway adds it for every other client.
+func ClaudeBillingLine() string {
+	version := strings.TrimPrefix(claudeCLIUserAgent, "claude-cli/")
+	if i := strings.IndexAny(version, " ("); i >= 0 {
+		version = version[:i]
+	}
+	return "x-anthropic-billing-header: cc_version=" + version + "; cc_entrypoint=cli;"
+}
+
 func Headers(req *http.Request, credential Credential) {
 	req.Header.Del("x-api-key")
 	req.Header.Del("X-Api-Key")

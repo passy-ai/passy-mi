@@ -528,6 +528,11 @@ final class GatewayController {
                     name: name, usageLimit: nil, providers: ids
                 )
                 error = nil
+                // The gateway wrote the card under the token it minted. The copy this app
+                // holds is from before that write, so it still has the panel's draft token
+                // and the old list: reading it back is what makes the page's key the one the
+                // gateway accepts, the moment the card appears.
+                reloadSettings()
                 return GatewaySettings.Card(
                     id: created.id,
                     name: created.name,
@@ -606,7 +611,14 @@ final class GatewayController {
         do {
             try await mutate { document in
                 var cards = document.cards ?? []
-                if let index = cards.firstIndex(where: { $0.id == card.id || $0.name == card.name }) {
+                // The id is the card. The name is only a label: matching on it let two cards
+                // that happened to share a name overwrite each other, and let a save land on
+                // the wrong one the moment a card was renamed. The key is the second half of
+                // the identity, for a record saved before the id was known, so a name alone
+                // can never pick a record.
+                if let index = cards.firstIndex(where: {
+                    $0.id == card.id || ($0.name == card.name && $0.token == card.key)
+                }) {
                     cards[index].name = card.name
                     cards[index].providers = card.providers.isEmpty ? nil : card.providers
                     cards[index].sinks = card.traces.isEmpty ? nil : card.traces

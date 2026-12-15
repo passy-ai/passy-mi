@@ -559,6 +559,21 @@ func (s *Server) attempt(
 		return false
 	}
 
+	// An Anthropic connection is another provider whose wire is not the caller's. A default
+	// OpenAI-shaped call is translated into a Messages request and sent to /v1/messages; a
+	// caller already speaking Messages is left on the generic path below.
+	if st.provider.Kind == "anthropic" && anthropicNeedsTranslation(r.URL.Path) {
+		s.forwardAnthropic(w, r, st, body)
+		return false
+	}
+
+	// A Claude plan request is refused unless the CLI's attribution line is inside the
+	// system prompt. Claude Code writes it; any other client (an OpenAI-shaped agent, a
+	// script, another CLI) gets it added here rather than being told its plan is exhausted.
+	if st.oauth != nil && st.provider.Login == string(oauth.ClaudeCode) {
+		body = withClaudeBilling(r.URL.Path, body)
+	}
+
 	// Rebuild the request so the reverse proxy sees a clean, replayable body.
 	outReq := r.Clone(context.WithValue(r.Context(), stateKey{}, st))
 	outReq.Body = io.NopCloser(strings.NewReader(string(body)))

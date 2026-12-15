@@ -869,30 +869,74 @@ final class UsageModel {
     var copied: String?
     /// The bucket under the pointer, if any.
     var hoveredBucket: Int?
-    /// Bumped every time the pointer's target changes, so a scheduled close can tell whether
-    /// the pointer came back before it fired.
-    private var hoverToken = 0
+    /// The column and its card are two targets with one bucket. They are kept apart because
+    /// moving from the column onto the card can deliver the card's enter *before* the
+    /// column's exit: with one counter, that later exit scheduled a close the card could not
+    /// cancel, so the card slipped away after the delay while the pointer was still on it,
+    /// and the strip behind it opened its own card. Each target now owns its own hold; the
+    /// bucket stays up while either one has the pointer.
+    private var columnBucket: Int?
+    private var cardBucket: Int?
+    /// Bumped when a target's own hold changes, so a scheduled release from that target can
+    /// tell whether the pointer came back before it fired.
+    private var columnToken = 0
+    private var cardToken = 0
 
-    /// Keeps a bucket's card open.
+    /// Keeps a bucket's card open while the pointer is in its column.
     ///
-    /// The card hangs above the plot with a gap between, and it is the thing the pointer has to
-    /// cross to reach it. Clearing the state on the first `false` closed the card in that gap,
-    /// so the rows it lists could not be read and its list could not be scrolled: it vanished
-    /// while the pointer was still on its way into it.
+    /// The card hangs above the plot with a gap between, and it is the thing the pointer has
+    /// to cross to reach it. Clearing the state on the first `false` closed the card in that
+    /// gap, so the rows it lists could not be read and its list could not be scrolled: it
+    /// vanished while the pointer was still on its way into it.
     func holdBucket(_ index: Int) {
-        hoverToken += 1
+        columnToken += 1
+        columnBucket = index
+        // A different column means the old card is no longer on screen; its exit cannot be
+        // relied on to arrive, so its hold ends here instead of lingering.
+        if cardBucket != index { cardBucket = nil }
+        // The token strip's card sits above the plot and must not stay on while the chart
+        // below it is the target.
+        hoveredStrip = false
         hoveredBucket = index
     }
 
-    /// Releases a bucket's card once the pointer has been away from both the column and the
-    /// card for a moment.
+    /// Releases the column's hold once the pointer has been away from it for a moment.
+    /// The card's own hold keeps the bucket up if the pointer has already reached the card.
     func releaseBucket(_ index: Int, after delay: TimeInterval = 0.4) {
-        hoverToken += 1
-        let token = hoverToken
+        columnToken += 1
+        let token = columnToken
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, self.hoverToken == token, self.hoveredBucket == index else { return }
-            self.hoveredBucket = nil
+            guard let self, self.columnToken == token, self.columnBucket == index else { return }
+            self.columnBucket = nil
+            self.settleBucket(index)
         }
+    }
+
+    /// Keeps a bucket's card open while the pointer is on the card itself.
+    func holdCard(_ index: Int) {
+        cardToken += 1
+        cardBucket = index
+        hoveredStrip = false
+        hoveredBucket = index
+    }
+
+    /// Releases the card's own hold. The column's hold takes over when the pointer went back
+    /// to the bar instead of out of the card.
+    func releaseCard(_ index: Int, after delay: TimeInterval = 0.4) {
+        cardToken += 1
+        let token = cardToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.cardToken == token, self.cardBucket == index else { return }
+            self.cardBucket = nil
+            self.settleBucket(index)
+        }
+    }
+
+    /// Closes the bucket only when neither the column nor the card still holds it, and only
+    /// while it is still the bucket on screen. A newer column has already set a new one.
+    private func settleBucket(_ index: Int) {
+        guard hoveredBucket == index, columnBucket == nil, cardBucket == nil else { return }
+        hoveredBucket = nil
     }
     /// The summary strip.
     var hoveredStrip = false

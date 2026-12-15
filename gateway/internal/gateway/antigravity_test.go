@@ -89,9 +89,18 @@ func TestAntigravityAnswersChatCompletionsThroughItsEnvelope(t *testing.T) {
 	if genBody["userAgent"] != "antigravity" {
 		t.Fatalf("userAgent = %v, want antigravity", genBody["userAgent"])
 	}
+	if genBody["requestType"] != "agent" {
+		t.Fatalf("requestType = %v, want agent", genBody["requestType"])
+	}
+	if id, _ := genBody["requestId"].(string); id == "" {
+		t.Fatalf("requestId is missing: %v", genBody)
+	}
 	request, _ := genBody["request"].(map[string]any)
 	if request == nil || request["contents"] == nil {
 		t.Fatalf("the envelope carried no Gemini call: %v", genBody)
+	}
+	if id, _ := request["sessionId"].(string); id == "" {
+		t.Fatalf("request.sessionId is missing: %v", genBody)
 	}
 	if auth := genHeaders.Get("Authorization"); auth != "Bearer ag-access" {
 		t.Fatalf("authorization = %q", auth)
@@ -187,6 +196,24 @@ func TestAntigravityForwardsThePlansRefusal(t *testing.T) {
 	}
 	if !strings.Contains(string(payload), "does not have permission") {
 		t.Fatalf("the plan's words were dropped: %s", payload)
+	}
+}
+
+// The product host in a connection is what the panel stores; a consumer login generates on
+// the daily host. Sending a consumer call to the product host answers 429 "Resource has
+// been exhausted", which looks like an emptied plan rather than the wrong endpoint.
+func TestAntigravityGenerationUsesTheDailyHost(t *testing.T) {
+	cases := map[string]string{
+		"https://cloudcode-pa.googleapis.com":       "https://daily-cloudcode-pa.googleapis.com",
+		"https://cloudcode-pa.googleapis.com/":      "https://daily-cloudcode-pa.googleapis.com",
+		"https://daily-cloudcode-pa.googleapis.com": "https://daily-cloudcode-pa.googleapis.com",
+		"":                     "https://daily-cloudcode-pa.googleapis.com",
+		"https://example.test": "https://example.test",
+	}
+	for base, want := range cases {
+		if got := antigravityGenerationBase(base); got != want {
+			t.Fatalf("antigravityGenerationBase(%q) = %q, want %q", base, got, want)
+		}
 	}
 }
 
