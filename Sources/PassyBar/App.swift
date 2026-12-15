@@ -798,9 +798,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
 
-    /// The appearance the bezel was last built with, so a switch can tell light from dark
-    /// rather than reopening the panel on every theme press.
-    private var bezelAppearance: NSAppearance.Name?
+    /// The theme the bezel was last built for. Every change of it rebuilds the window, not
+    /// only a change of appearance: dark and glass share the dark appearance, so the old test
+    /// let their switch through, and the bezel kept the opaque dark tint it composited with
+    /// while the rest of the panel had already gone to glass.
+    private var bezelTheme: Passy.Theme?
 
     /// The theme lives in `UserDefaults` (`passy.theme`), written by the store whenever
     /// the theme button is pressed, so that notification is the app's only signal that
@@ -839,7 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func startBezelWatch() {
         bezelWatch?.invalidate()
         guard popover.isShown else { return }
-        bezelWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        bezelWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.popover.isShown else {
                     self?.bezelWatch?.invalidate()
@@ -858,6 +860,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let theme = raw.flatMap(Passy.Theme.init(rawValue:)) ?? .dark
         let tint = PopoverBezel.tint(for: theme)
         var stale = false
+        // The window AppKit puts back after a wake takes the system's appearance, not the
+        // theme's: on a light Mac that is a pale glass panel in glass mode, one the material
+        // alone would not show as wrong.
+        let appearance = NSAppearance(named: theme == .light ? .aqua : .darkAqua)
+        if window.appearance?.name != appearance?.name { stale = true }
+        if popover.appearance?.name != appearance?.name { stale = true }
         walkBezel(window) { view in
             if view.responds(to: Selector(("tintColor"))),
                String(describing: type(of: view)).contains("Glass") {
@@ -895,10 +903,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Frosted dark keeps the wallpaper's own colour saturated through the panel, and a
         // thin wash is then all the white ink needs.
         let appearance = NSAppearance(named: theme == .light ? .aqua : .darkAqua)
-        let name = appearance?.name
-        let switched = bezelAppearance != nil && bezelAppearance != name
+        let switched = bezelTheme != nil && bezelTheme != theme
         let wasVisible = popover.contentViewController?.view.window?.isVisible ?? false
-        bezelAppearance = name
+        bezelTheme = theme
         popover.appearance = appearance
         // And on the *window*, not only the popover: the bezel and its arrow live in the
         // window's frame view, outside the content this controller owns, so the popover's own

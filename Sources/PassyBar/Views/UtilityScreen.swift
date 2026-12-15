@@ -1037,20 +1037,10 @@ private struct UtilityWindowLine: View {
                             .foregroundStyle(PageStyle.muted(theme))
                             .lineLimit(1)
                     }
-                    ForEach(window.models.sorted { $0.weight > $1.weight }) { figure in
-                        UtilityTipRow(
-                            colour: palette[figure.name] ?? UFmt.modelColour(figure.name, window.models.map(\.name)),
-                            name: figure.name,
-                            volume: UFmt.compact(figure.tokens),
-                            // Money, as on every other row: the figure beside a model is what
-                            // its tokens were worth. The window's own percentage is printed
-                            // once, at the top of the card.
-                            //
-                            // A row under a cent is shown as the fraction it is, at the two
-                            // significant figures a share can claim rather than the six a
-                            // float happens to have.
-                            value: UFmt.usdShare(figure.weight)
-                        )
+                    if !window.models.isEmpty {
+                        UtilityTipList(rows: window.models.sorted { $0.weight > $1.weight }) { name in
+                            palette[name] ?? UFmt.modelColour(name, window.models.map(\.name))
+                        }
                     }
                     // Only when the window moved something. A "tokens 0" under a spent bar
                     // was a figure that had never been measured, not one that was zero.
@@ -1129,11 +1119,14 @@ private struct UtilityMonthLine: View {
                     .foregroundStyle(PageStyle.ink(theme))
                     .frame(width: 44, alignment: .trailing)
             } else if empty {
-                Text("no spend")
-                    .font(.system(size: 10))
-                    .foregroundStyle(PageStyle.muted(theme))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                // A month nobody spent against is zero, not a missing figure: "no spend" in
+                // the slot every window above it fills with a percentage was a different kind
+                // of fact in the same column. The card still explains the empty period.
+                Text("0%")
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(PageStyle.ink(theme))
+                    .frame(width: 44, alignment: .trailing)
             } else {
                 Text(UsageFormat.usd2(month.spent))
                     .font(.system(size: 10.5))
@@ -1208,15 +1201,10 @@ private struct UtilityMonthLine: View {
                     .foregroundStyle(PageStyle.muted(theme))
                     .lineLimit(1)
             }
-            ForEach(month.models.sorted { $0.weight > $1.weight }) { figure in
-                UtilityTipRow(
-                    colour: model.colour(of: figure.name),
-                    name: figure.name,
-                    volume: UFmt.compact(figure.tokens),
-                    // The same sub-cent problem the window card had: three models at a fifth of
-                    // a cent each printed "$0.01" three times.
-                    value: UFmt.usdShare(figure.weight)
-                )
+            if !month.models.isEmpty {
+                UtilityTipList(rows: month.models.sorted { $0.weight > $1.weight }) { name in
+                    model.colour(of: name)
+                }
             }
             // The total, when there is a volume to total. It printed "tokens 0" under a bar
             // that was not empty on a connection whose ledger has spans but no token counts,
@@ -1256,7 +1244,9 @@ private struct UtilityBalanceLine: View {
     var editorOpen = false
 
     @State private var open: Bool
-    @State private var hovering = false
+    /// The card is part of the target: it hangs below the bar, so the pointer leaves the
+    /// row's own bounds to reach it. A plain `onHover` closed the card in that gap.
+    @State private var hold = HoverHold()
     @State private var draft: String
     @State private var period: BudgetInterval
     @State private var pending: Task<Void, Never>?
@@ -1283,6 +1273,7 @@ private struct UtilityBalanceLine: View {
         return min(100, Int((row.spent / limit * 100).rounded()))
     }
     private var label: String { capped ? "Balance" : "Usage" }
+    private var hovering: Bool { hold.inside }
 
     /// A subscription row with no window and no cap is a plan this app could not read: the
     /// vendor was not signed in on this machine, or it refused. Drawing "0%" there said the
@@ -1370,6 +1361,10 @@ private struct UtilityBalanceLine: View {
                             let key = "\(row.id):balance"
                             if inside { model.hoveredTip = key }
                             else if model.hoveredTip == key { model.hoveredTip = nil }
+                        },
+                        // The card is part of the target, so the pointer can rest on its list.
+                        onCardHover: { inside in
+                            if inside { hold.enter() } else { hold.leave() }
                         }
                     ) {
                         UtilityTipCard(
@@ -1385,13 +1380,10 @@ private struct UtilityBalanceLine: View {
                                     .foregroundStyle(PageStyle.muted(theme))
                                     .lineLimit(1)
                             }
-                            ForEach(row.models.sorted { $0.weight > $1.weight }) { figure in
-                                UtilityTipRow(
-                                    colour: model.colour(of: figure.name),
-                                    name: figure.name,
-                                    volume: UFmt.compact(figure.tokens),
-                                    value: UFmt.usdShare(figure.weight)
-                                )
+                            if !row.models.isEmpty {
+                                UtilityTipList(rows: row.models.sorted { $0.weight > $1.weight }) { name in
+                                    model.colour(of: name)
+                                }
                             }
                             if tokens > 0 {
                                 UtilityTipTotal(
@@ -1415,7 +1407,9 @@ private struct UtilityBalanceLine: View {
         // The row is the target, as on the other two: the label and the bar share one hover,
         // so crossing from one to the other does not close the card and open it again.
         .onHover { inside in
-            hovering = inside
+            if inside { hold.enter() } else { hold.leave() }
+        }
+        .onChange(of: hovering) { _, inside in
             let key = "\(row.id):balance"
             if inside { model.hoveredTip = key }
             else if model.hoveredTip == key { model.hoveredTip = nil }
@@ -1802,7 +1796,65 @@ private struct UtilityCardChrome<Card: View>: View {
             .offset(x: 8)
             .alignmentGuide(.top) { $0[.bottom] + 6 }
             .opacity(open ? 1 : 0)
-            .allowsHitTesting(false)
+            // A card is part of its target, not a picture of it: the pointer has to be able
+            // to rest on it and the wheel has to reach the list inside it. Closed it stays out
+            // of the way of whatever bar sits under it.
+            .allowsHitTesting(open)
+    }
+}
+
+/// The models a bar was spent on: five rows tall, scrollable past that.
+///
+/// The card hangs off the bar while the page's own list scrolls behind it. Without a list
+/// of its own the wheel went to the page, which moved a different bar under the pointer and
+/// opened that bar's card instead: the one thing the pointer was over was the one thing it
+/// could not scroll. The same five-row list the Usage bucket card uses.
+private struct UtilityTipList: View {
+    @Environment(\.passyTheme) private var theme
+    var rows: [UtilityFigure]
+    /// The colour a model is drawn with on this page, from the page's own palette.
+    var colour: (String) -> Color
+
+    /// One row: the swatch, a 10pt line, and the 3pt gap under it. Measured pitch, so five
+    /// rows land on the frame's edge instead of showing a sliver of the sixth.
+    private let rowHeight: CGFloat = 16.3
+    private let visibleRows = 5
+
+    var body: some View {
+        let height = min(CGFloat(rows.count), CGFloat(visibleRows)) * rowHeight
+        let more = rows.count > visibleRows
+        VStack(alignment: .leading, spacing: 2) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(rows) { figure in
+                        UtilityTipRow(
+                            colour: colour(figure.name),
+                            name: figure.name,
+                            volume: UFmt.compact(figure.tokens),
+                            // Money, as on every other row: the figure beside a model is what
+                            // its tokens were worth. The bar's own percentage is printed once,
+                            // at the top of the card.
+                            //
+                            // A row under a cent is shown as the fraction it is, at the two
+                            // significant figures a share can claim rather than the six a
+                            // float happens to have.
+                            value: UFmt.usdShare(figure.weight)
+                        )
+                    }
+                }
+                .padding(.trailing, 2)
+            }
+            .frame(height: height)
+            // Shown only when there is something below the fold: a permanent scrollbar beside
+            // five rows claimed the list was longer than it is.
+            .scrollIndicators(more ? .visible : .never)
+            // The count says how many there are beyond the five that fit, without hiding one.
+            if more {
+                Text("\(rows.count) models, scroll for more")
+                    .font(.system(size: 9))
+                    .foregroundStyle(PageStyle.muted(theme))
+            }
+        }
     }
 }
 
