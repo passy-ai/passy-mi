@@ -92,21 +92,11 @@ final class StayAwake: ObservableObject {
         }
 
         active = true
-        // Cover the lid too when the approval is already in place.
-        //
-        // `caffeinate` holds off idle and system sleep, and macOS still sleeps on a closed lid
-        // unless `disablesleep` is set: the switch that covers that lived under this one, so
-        // the feature read as "does not work" until somebody found it. Once the approval has
-        // been granted the write costs nothing and asks nothing, so holding the whole machine
-        // awake is what this switch now means. Without the approval nothing is asked here
-        // either: the row says what the lid needs, and the sub-option is how you grant it.
-        if hasRule && !lidClosed {
-            if runPmset(1) {
-                lidClosed = true
-                disablesSleepWritten = true
-                rememberLidOwner()
-            }
-        }
+        // The lid is its own switch. Turning the Mac awake for the idle timer used to also
+        // write `disablesleep` whenever the approval already existed, so a person who only
+        // wanted the lid open across a run found the closed-lid option on without having
+        // asked for it. It is a stronger promise and a separate decision: the sub-option
+        // below is where it is made.
         since = Date()
         elapsedSeconds = 0
         ticker?.invalidate()

@@ -1,5 +1,7 @@
 # Passy Mi
 
+Passy Mi is in public beta. The core gateway and features have been tested, not every provider or subscription. If one gives you trouble, build from source and send a PR with the fix. It only takes a few minutes.
+
 A menubar app that runs an OpenAI-compatible gateway on your own Mac, so your agents can use
 the subscriptions and API keys you already pay for through one URL: `http://127.0.0.1:3201/v1`.
 

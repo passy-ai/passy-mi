@@ -1255,8 +1255,30 @@ final class UsageModel {
             }
             return (dayBuckets(days), .day)
         case .month:
+            // All time has to pick its own grain. It was always months, so a fortnight of
+            // history drew one bar for the whole period and half the plot was empty. When the
+            // rows fit in a two-month plot the days themselves are the chart; months only
+            // when the history is long enough to need them.
+            if range == .allTime, let days = allTimeDays(), days.count <= 62 {
+                return (dayBuckets(days), .day)
+            }
             return (monthBuckets(), .month)
         }
+    }
+
+    /// Every day from the first row to the last, once, for an all-time chart short enough
+    /// to read day by day.
+    private func allTimeDays() -> [Date]? {
+        let days = rows.map(\.day)
+        guard let first = days.min(), let last = days.max() else { return nil }
+        var out: [Date] = []
+        var day = UsageClock.startOfDay(first, calendar)
+        let end = UsageClock.startOfDay(last, calendar)
+        while day <= end, out.count < 400 {
+            out.append(day)
+            day = UsageClock.add(1, day, calendar)
+        }
+        return out
     }
 
     private func hourBuckets() -> [UsageBucket] {
@@ -1290,18 +1312,24 @@ final class UsageModel {
     }
 
     private func monthBuckets() -> [UsageBucket] {
-        let days: [Date]
-        if let rangeDays = range.days(now: now, calendar: calendar) {
-            days = rangeDays
-        } else {
-            days = rows.map(\.day)
-        }
         var starts: [Date] = []
-        for day in days {
-            let start = UsageClock.monthStart(day, calendar)
-            if !starts.contains(start) { starts.append(start) }
+        if let rangeDays = range.days(now: now, calendar: calendar) {
+            for day in rangeDays {
+                let start = UsageClock.monthStart(day, calendar)
+                if starts.last != start { starts.append(start) }
+            }
+        } else if let first = rows.map(\.day).min(), let last = rows.map(\.day).max() {
+            // All time: every month from the first row to the last, so a month with no spend
+            // is an empty column on the axis instead of a month the chart skipped.
+            var month = UsageClock.monthStart(first, calendar)
+            let end = UsageClock.monthStart(last, calendar)
+            while month <= end {
+                starts.append(month)
+                guard let next = calendar.date(byAdding: .month, value: 1, to: month), next > month else { break }
+                month = next
+            }
         }
-        return starts.sorted().map { start in
+        return starts.map { start in
             let end = calendar.date(byAdding: .month, value: 1, to: start) ?? start
             let onMonth = rows.filter { $0.day >= start && $0.day < end }
             return bucket(

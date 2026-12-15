@@ -123,10 +123,10 @@ struct UtilityScreen: View {
                         .frame(height: 1)
                 }
                 limitRow(row)
-                    // No pull-up above the first row. It put the row's hover fill flush
-                    // against the spend card, where the card's own edge and the fill read as
-                    // one shape. The row now starts with the same air the rule gives the rows
-                    // below it.
+                    // Half the pull-up the first row used to have. None left the list looking
+                    // detached from the ring; all of it put the hover fill flush against the
+                    // card. Half keeps the list attached and still leaves the fill air.
+                    .padding(.top, index == 0 ? -4 : 0)
             }
         }
         // The rows sit a little in from the spend card, not inside it by three gutters.
