@@ -20,6 +20,17 @@ type requestPrice struct {
 	Priced bool
 }
 
+// priceableUsage is the four disjoint token buckets a request's cost is built from.
+// CacheWrite is the five-minute write, CacheWrite1h the longer-lived write. Naming the
+// buckets before pricing is what keeps a cached prompt from being charged twice.
+type priceableUsage struct {
+	Input        int64
+	Output       int64
+	CacheRead    int64
+	CacheWrite   int64
+	CacheWrite1h int64
+}
+
 // priceFor prices a request from the catalogue the providers themselves sent.
 //
 // This is the number the Models page already shows a person for that row, so the Usage page and
@@ -28,7 +39,7 @@ type requestPrice struct {
 // Reading them with one parser was wrong by six orders of magnitude and marked every
 // subscription request unpriced, which is why the panel said "not priced" about a plan whose
 // Models row carried a price.
-func (s *Server) priceFor(provider settings.Provider, model string, input, output int64) requestPrice {
+func (s *Server) priceFor(provider settings.Provider, model string, tokens priceableUsage) requestPrice {
 	if model == "" {
 		return requestPrice{}
 	}
@@ -45,20 +56,93 @@ func (s *Server) priceFor(provider settings.Provider, model string, input, outpu
 		if entry.Pricing == nil {
 			continue
 		}
-		in := priceOf(entry.Pricing.Input, entry.Pricing.Prompt, true)
-		out := priceOf(entry.Pricing.Output, entry.Pricing.Completion, true)
-		if in <= 0 || out <= 0 {
-			return requestPrice{}
+		// The provider's own row is the first source. Cache fields were absent from
+		// older catalogues, so a matching OpenRouter row may fill only the missing cache
+		// rates without replacing a rate the provider itself published.
+		pricing := *entry.Pricing
+		if needsCacheRates(&pricing, tokens) {
+			if prices := openRouterPrices(); prices != nil {
+				if fallback, ok := lookupPrice(prices, model); ok {
+					fillCacheRates(&pricing, fallback)
+				}
+			}
 		}
-		return requestPrice{
-			Micros: tokensToMicros(input, in) + tokensToMicros(output, out),
-			Priced: true,
+		if price, ok := priceFromRates(&pricing, tokens); ok {
+			return price
 		}
 	}
 	// A catalogue that has not been read yet (a request can arrive before the first list is
 	// cached) falls back to the published table, which is keyed by bare ids and knows the
 	// per-million scale.
-	return priceRequest(model, input, output)
+	return priceRequest(model, tokens)
+}
+
+// needsCacheRates says whether the provider's row is missing a cache rate for a bucket
+// this request actually used. Only then is the public catalogue consulted.
+func needsCacheRates(pricing *modelPricing, tokens priceableUsage) bool {
+	if tokens.CacheRead > 0 && pricing.CacheRead == "" && pricing.InputCacheRead == "" {
+		return true
+	}
+	if tokens.CacheWrite > 0 && pricing.CacheWrite == "" && pricing.InputCacheWrite == "" {
+		return true
+	}
+	if tokens.CacheWrite1h > 0 && pricing.CacheWrite1h == "" && pricing.InputCacheWrite1h == "" {
+		return true
+	}
+	return false
+}
+
+func fillCacheRates(dst, src *modelPricing) {
+	if dst == nil || src == nil {
+		return
+	}
+	if dst.CacheRead == "" && dst.InputCacheRead == "" {
+		dst.CacheRead, dst.InputCacheRead = src.CacheRead, src.InputCacheRead
+	}
+	if dst.CacheWrite == "" && dst.InputCacheWrite == "" {
+		dst.CacheWrite, dst.InputCacheWrite = src.CacheWrite, src.InputCacheWrite
+	}
+	if dst.CacheWrite1h == "" && dst.InputCacheWrite1h == "" {
+		dst.CacheWrite1h, dst.InputCacheWrite1h = src.CacheWrite1h, src.InputCacheWrite1h
+	}
+}
+
+// priceFromRates prices the four disjoint buckets. A cache bucket with tokens but no
+// published cache rate makes the request unpriced rather than quietly charging it at the
+// input rate or treating it as free. That distinction is the whole point of showing a
+// cache-aware number.
+func priceFromRates(pricing *modelPricing, tokens priceableUsage) (requestPrice, bool) {
+	if pricing == nil {
+		return requestPrice{}, false
+	}
+	in := priceOf(pricing.Input, pricing.Prompt, true)
+	out := priceOf(pricing.Output, pricing.Completion, true)
+	if in <= 0 || out <= 0 {
+		return requestPrice{}, false
+	}
+	micros := tokensToMicros(tokens.Input, in) + tokensToMicros(tokens.Output, out)
+	if tokens.CacheRead > 0 {
+		read := priceOf(pricing.CacheRead, pricing.InputCacheRead, true)
+		if read <= 0 {
+			return requestPrice{}, false
+		}
+		micros += tokensToMicros(tokens.CacheRead, read)
+	}
+	if tokens.CacheWrite > 0 {
+		write := priceOf(pricing.CacheWrite, pricing.InputCacheWrite, true)
+		if write <= 0 {
+			return requestPrice{}, false
+		}
+		micros += tokensToMicros(tokens.CacheWrite, write)
+	}
+	if tokens.CacheWrite1h > 0 {
+		write := priceOf(pricing.CacheWrite1h, pricing.InputCacheWrite1h, true)
+		if write <= 0 {
+			return requestPrice{}, false
+		}
+		micros += tokensToMicros(tokens.CacheWrite1h, write)
+	}
+	return requestPrice{Micros: micros, Priced: true}, true
 }
 
 // priceOf reads one side of a price, normalised to USD per million tokens.
@@ -107,11 +191,9 @@ func (e modelEntry) servedBy(provider settings.Provider) bool {
 }
 
 // priceRequest looks the model up in the cached OpenRouter catalogue and returns micro-dollars.
-//
-// Cache tokens are not folded in: their rate is provider- and model-specific and the catalogue does
-// not publish it, so including them at the input rate would invent a price. They are counted in the
-// row and reported as unpriced tokens instead.
-func priceRequest(model string, input, output int64) requestPrice {
+// Cache read and write rates are priced separately. A cache bucket with tokens but no published
+// rate makes the request unpriced; it is never folded into input at the input rate.
+func priceRequest(model string, tokens priceableUsage) requestPrice {
 	if model == "" {
 		return requestPrice{}
 	}
@@ -123,18 +205,10 @@ func priceRequest(model string, input, output int64) requestPrice {
 	if !ok {
 		return requestPrice{}
 	}
-	// Per million tokens, in micro-dollars: 1 USD = 1,000,000 micro-dollars, so a price of
-	// $3/M is 3 micro-dollars per token.
-	// The catalogue fills Input/Output; a plan row read from a vendor list fills Prompt/Completion.
-	// Reading only one of the two spelled every subscription model as unpriced at zero.
-	in, out := firstPrice(price.Prompt, price.Input), firstPrice(price.Completion, price.Output)
-	if in <= 0 || out <= 0 {
-		return requestPrice{}
+	if priced, ok := priceFromRates(price, tokens); ok {
+		return priced
 	}
-	micros := int64(0)
-	micros += tokensToMicros(input, in)
-	micros += tokensToMicros(output, out)
-	return requestPrice{Micros: micros, Priced: true}
+	return requestPrice{}
 }
 
 // parsePerMillion reads the USD-per-million string the catalogue carries.
@@ -144,16 +218,6 @@ func parsePerMillion(value string) float64 {
 		return 0
 	}
 	return parsed
-}
-
-// firstPrice is the first published rate of the two spellings, zero when neither carries one.
-func firstPrice(values ...string) float64 {
-	for _, value := range values {
-		if parsed := parsePerMillion(value); parsed > 0 {
-			return parsed
-		}
-	}
-	return 0
 }
 
 func tokensToMicros(tokens int64, perMillion float64) int64 {

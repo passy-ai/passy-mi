@@ -250,12 +250,15 @@ type requestState struct {
 	captured []byte // response body, only when bodies are enabled
 	input    []byte // request body, only when bodies are enabled
 	usage    usage
+	// What the input counter means on this path. Set by the path, because the same
+	// "input_tokens" key means different things on Anthropic and OpenAI-shaped wires.
+	usageShape usageShape
 
 	exporter *otlp.Exporter
 	bodies   bool
 	// How this request is priced when it finishes. The server's catalogue is the source the
 	// Models page shows, so the ledger and that page cannot disagree about a row's rate.
-	price     func(settings.Provider, string, int64, int64) requestPrice
+	price     func(settings.Provider, string, priceableUsage) requestPrice
 	respModel string // parsed from every chunk; metadata only, never retained
 	reqModel  string // parsed from the request; metadata only, never retained
 	// secret is the provider credential, held for the life of this request only so the
@@ -280,8 +283,56 @@ type usage struct {
 	cacheRead   int64
 	cacheCreate int64
 	cacheMiss   int64
-	reported    bool
-	estimated   bool
+	// Anthropic splits an ephemeral write by lifetime. The total above is still what the
+	// row displays; these two decide which write rate is charged.
+	cacheCreate5m int64
+	cacheCreate1h int64
+	reported      bool
+	estimated     bool
+}
+
+// usageShape says how the provider's input count was built. Anthropic's input excludes cache;
+// OpenAI and DeepSeek's prompt counts include it. Comparing cache counts against the wrong
+// shape is what made the same tokens charge twice.
+type usageShape uint8
+
+const (
+	usageShapeInputExcludesCache usageShape = iota
+	usageShapeInputIncludesCache
+)
+
+// canonicalUsage turns the raw counters into four disjoint buckets. The ledger stores the
+// uncached input only, so a cached prompt is priced once.
+func canonicalUsage(u usage, shape usageShape) (priceableUsage, int64) {
+	read := u.cacheRead
+	write5m, write1h := u.cacheCreate5m, u.cacheCreate1h
+	if write5m+write1h == 0 {
+		write5m = u.cacheCreate
+	}
+	// A provider that reports the total and a lifetime split can leave a remainder the
+	// split does not name. The remainder has no better known lifetime than the short one.
+	if u.cacheCreate > write5m+write1h {
+		write5m += u.cacheCreate - (write5m + write1h)
+	}
+	input := u.input
+	if shape == usageShapeInputIncludesCache {
+		input = u.input - read - u.cacheCreate
+		if input < 0 {
+			input = 0
+		}
+		// A provider that reports the cache miss count but no total still says what the
+		// uncached input was.
+		if u.input == 0 && u.cacheMiss > 0 {
+			input = u.cacheMiss
+		}
+	}
+	return priceableUsage{
+		Input:        input,
+		Output:       u.output,
+		CacheRead:    read,
+		CacheWrite:   write5m,
+		CacheWrite1h: write1h,
+	}, write5m + write1h
 }
 
 type stateKey struct{}
@@ -459,8 +510,13 @@ func (s *Server) attempt(
 	w http.ResponseWriter, r *http.Request, cfg settings.Settings, card settings.Card,
 	provider settings.Provider, model string, body []byte, traceID, spanID, parentSpanID string, canRetry bool,
 ) (retry bool) {
+	usageShape := usageShapeInputExcludesCache
+	if provider.Kind != "anthropic" {
+		usageShape = usageShapeInputIncludesCache
+	}
 	st := &requestState{
 		provider:     provider,
+		usageShape:   usageShape,
 		card:         card,
 		session:      sessionFor(r),
 		start:        time.Now(),
@@ -1213,6 +1269,7 @@ func (st *requestState) finish(_ limits.Record, status int) {
 	}
 	st.finished = true
 	u := st.usage
+	shape := st.usageShape
 	streamed := st.streamed
 	respModel := st.respModel
 	captured := append([]byte(nil), st.captured...)
@@ -1230,16 +1287,17 @@ func (st *requestState) finish(_ limits.Record, status int) {
 		return
 	}
 
+	tokens, cacheWrite := canonicalUsage(u, shape)
 	rec := limits.Record{
 		Session:      st.session,
 		KeyID:        st.provider.KeyID,
 		CardID:       st.card.ID,
 		Provider:     st.provider.Kind,
 		Model:        firstNonEmpty(respModel, st.reqModel, modelFromPayload(captured)),
-		InputTokens:  u.input,
-		OutputTokens: u.output,
-		CacheRead:    u.cacheRead,
-		CacheCreate:  u.cacheCreate,
+		InputTokens:  tokens.Input,
+		OutputTokens: tokens.Output,
+		CacheRead:    tokens.CacheRead,
+		CacheCreate:  cacheWrite,
 		Status:       status,
 		Streamed:     streamed,
 		TraceID:      st.traceID,
@@ -1251,11 +1309,18 @@ func (st *requestState) finish(_ limits.Record, status int) {
 	// tokens were worth when they were spent. A later price change cannot rewrite it.
 	price := requestPrice{}
 	if st.price != nil {
-		price = st.price(st.provider, rec.Model, rec.InputTokens, rec.OutputTokens)
+		price = st.price(st.provider, rec.Model, tokens)
 	}
 	rec.CostMicros, rec.Priced = price.Micros, price.Priced
+
+	// The trace shows the same disjoint buckets as the ledger. The translated paths carry
+	// caller-facing totals; emit the canonical reading, not those totals.
+	canonical := u
+	canonical.input = tokens.Input
+	canonical.cacheRead = tokens.CacheRead
+	canonical.cacheCreate = cacheWrite
 	st.reserve.Release(rec)
-	st.emit(status, u, input, captured, streamed, rec.Model)
+	st.emit(status, canonical, input, captured, streamed, rec.Model)
 }
 
 func (st *requestState) emit(status int, u usage, input, output []byte, streamed bool, respModel string) {
@@ -1473,6 +1538,12 @@ func scanUsage(chunk []byte, u *usage) {
 		// Anthropic reports both halves of its cache at the top level of usage.
 		{`"cache_read_input_tokens":`, func(v int64) { u.cacheRead = v }},
 		{`"cache_creation_input_tokens":`, func(v int64) { u.cacheCreate = v }},
+		// The Anthropic write can be reported as a total plus its lifetime split. The
+		// translated OpenAI shapes spell the same write as cache_write_tokens.
+		{`"cache_write_tokens":`, func(v int64) { u.cacheCreate = v }},
+		{`"cached_creation_tokens":`, func(v int64) { u.cacheCreate = v }},
+		{`"ephemeral_5m_input_tokens":`, func(v int64) { u.cacheCreate5m = v }},
+		{`"ephemeral_1h_input_tokens":`, func(v int64) { u.cacheCreate1h = v }},
 		// DeepSeek spells the same two numbers its own way, and it is the provider this
 		// gateway's own connection reaches most often.
 		{`"prompt_cache_hit_tokens":`, func(v int64) { u.cacheRead = v }},

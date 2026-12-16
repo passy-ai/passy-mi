@@ -54,6 +54,11 @@ func clientFormat(path string) (sdk.Format, bool) {
 // forwardCodex translates the request into the Responses schema, sends it to the plan's
 // backend, and translates the answer back into whatever the caller speaks.
 func (s *Server) forwardCodex(w http.ResponseWriter, r *http.Request, st *requestState, body []byte) {
+
+	// Translated answers carry the caller-facing prompt total, even when the
+	// caller speaks Claude. Their input therefore includes the cache portion;
+	// the raw Anthropic input does not.
+	st.usageShape = usageShapeInputIncludesCache
 	from, ok := clientFormat(r.URL.Path)
 	if !ok {
 		http.Error(w, `{"error":{"message":"a Codex connection answers /v1/chat/completions, /v1/messages and /v1/responses"}}`,

@@ -136,6 +136,15 @@ type modelPricing struct {
 	Completion string `json:"completion,omitempty"`
 	Input      string `json:"input,omitempty"`
 	Output     string `json:"output,omitempty"`
+	// Cache rates use the names OpenRouter publishes. The `input_cache_*` fields arrive
+	// per token; the plain cache fields hold normalised per-million rates. Both are read
+	// through priceOf, so a catalogue can spell either unit and land on the same number.
+	CacheRead         string `json:"cache_read,omitempty"`
+	CacheWrite        string `json:"cache_write,omitempty"`
+	CacheWrite1h      string `json:"cache_write_1h,omitempty"`
+	InputCacheRead    string `json:"input_cache_read,omitempty"`
+	InputCacheWrite   string `json:"input_cache_write,omitempty"`
+	InputCacheWrite1h string `json:"input_cache_write_1h,omitempty"`
 }
 
 type modelArchitecture struct {

@@ -27,8 +27,11 @@ type openRouterList struct {
 	Data []struct {
 		ID      string `json:"id"`
 		Pricing struct {
-			Prompt     string `json:"prompt"`
-			Completion string `json:"completion"`
+			Prompt            string `json:"prompt"`
+			Completion        string `json:"completion"`
+			InputCacheRead    string `json:"input_cache_read"`
+			InputCacheWrite   string `json:"input_cache_write"`
+			InputCacheWrite1h string `json:"input_cache_write_1h"`
 		} `json:"pricing"`
 	} `json:"data"`
 }
@@ -77,7 +80,13 @@ func openRouterPrices() map[string]*modelPricing {
 		if input == "" || output == "" {
 			continue
 		}
-		prices[bare] = &modelPricing{Input: input, Output: output}
+		prices[bare] = &modelPricing{
+			Input:        input,
+			Output:       output,
+			CacheRead:    perMillion(model.Pricing.InputCacheRead),
+			CacheWrite:   perMillion(model.Pricing.InputCacheWrite),
+			CacheWrite1h: perMillion(model.Pricing.InputCacheWrite1h),
+		}
 	}
 	if len(prices) == 0 {
 		return nil

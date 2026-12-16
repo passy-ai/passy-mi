@@ -45,6 +45,11 @@ const (
 // forwardAntigravity translates the caller's body into a Cloud Code Assist call, sends it,
 // and translates the answer back into whatever the caller speaks.
 func (s *Server) forwardAntigravity(w http.ResponseWriter, r *http.Request, st *requestState, body []byte) {
+
+	// Translated answers carry the caller-facing prompt total, even when the
+	// caller speaks Claude. Their input therefore includes the cache portion;
+	// the raw Anthropic input does not.
+	st.usageShape = usageShapeInputIncludesCache
 	from, ok := clientFormat(r.URL.Path)
 	if !ok {
 		http.Error(w, `{"error":{"message":"an Antigravity connection answers /v1/chat/completions, /v1/messages and /v1/responses"}}`,

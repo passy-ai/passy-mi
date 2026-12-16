@@ -30,6 +30,11 @@ func anthropicNeedsTranslation(path string) bool {
 // A caller that already speaks Messages is left on the reverse proxy, which preserves every
 // Anthropic feature and header as it arrived.
 func (s *Server) forwardAnthropic(w http.ResponseWriter, r *http.Request, st *requestState, body []byte) {
+
+	// Translated answers carry the caller-facing prompt total, even when the
+	// caller speaks Claude. Their input therefore includes the cache portion;
+	// the raw Anthropic input does not.
+	st.usageShape = usageShapeInputIncludesCache
 	from, ok := clientFormat(r.URL.Path)
 	if !ok || from == sdk.FormatClaude {
 		http.Error(w, `{"error":{"message":"this Anthropic connection answers /v1/chat/completions, /v1/messages and /v1/responses"}}`,
