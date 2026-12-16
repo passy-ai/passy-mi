@@ -117,6 +117,7 @@ struct SettingsScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             // The shortcut opens the page, because it is the one setting about getting here.
             shortcutSection
+                .id(PageScrollAnchor.content(for: .gateway))
             // A setting about starting belongs above the address it starts, not under Export:
             // the two decide how the gateway runs, the address is where it listens.
             startupSection
@@ -140,6 +141,7 @@ struct SettingsScreen: View {
             // reads last, after the sections it might be about.
             feedbackSection
         }
+        .scrollTargetLayout()
         .onAppear {
             portText = String(gateway.settings.port)
             retainDays = gateway.settings.tracing?.retentionDays ?? 1

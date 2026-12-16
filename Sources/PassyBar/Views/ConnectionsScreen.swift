@@ -72,8 +72,9 @@ struct ConnectionsScreen: View {
                     providersList
                 }
             }
-            .id(PageScrollAnchor.content)
+            .id(PageScrollAnchor.content(for: .providers))
         }
+        .scrollTargetLayout()
         // The count under every row is the gateway's, so it is read when the page appears —
         // and again after each change, from the model's own actions. `apiID` is the port:
         // when the gateway finishes binding, this runs again with a client in hand.

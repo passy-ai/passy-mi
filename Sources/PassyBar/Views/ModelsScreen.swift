@@ -103,8 +103,9 @@ struct ModelsScreen: View {
                     list
                 }
             }
-            .id(PageScrollAnchor.content)
+            .id(PageScrollAnchor.content(for: .models))
         }
+        .scrollTargetLayout()
         .task {
             if !seededQuery, !initialQuery.isEmpty {
                 query = initialQuery

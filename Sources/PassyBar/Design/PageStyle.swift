@@ -2,10 +2,12 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-/// One ID shared by every page for the first view under its tools. The panel scrolls to
-/// this instead of the page top when the person asks to scroll up for the tools.
+/// The first view under a page's tools. The panel opens each page here, with its tools
+/// above as real scroll content, when the person asks to scroll up for them.
 enum PageScrollAnchor {
-    static let content = "passy.page.content"
+    static func content(for tab: Tab) -> String {
+        "passy.page.content.\(tab.rawValue)"
+    }
 }
 
 /// The tokens and controls the designed pages share.

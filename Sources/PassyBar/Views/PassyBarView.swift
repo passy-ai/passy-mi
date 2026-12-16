@@ -59,6 +59,10 @@ struct PassyBarView: View {
     /// The range sheet, drawn over the content so the panel itself does not move.
     private let initialHoverTab: Tab?
     @State private var tab: Tab
+    /// Where the page is parked when it opens. Set before the frame the page is drawn in,
+    /// so a tool page opens at its content instead of drawing the top of the page and then
+    /// jumping down.
+    @State private var scrollTarget: String?
     /// The introduction flow, when one is running. Owned here because it replaces the whole
     /// panel — no title, no tabs — and because it is entered from two places: Settings, and
     /// the Cards page's `+`.
@@ -264,6 +268,9 @@ struct PassyBarView: View {
         }
         _store = State(initialValue: resolved)
         _tab = State(initialValue: initialTab)
+        _scrollTarget = State(initialValue: resolved.scrollUpForTools
+            ? PageScrollAnchor.content(for: initialTab)
+            : nil)
         self.setup = setup
         // `--card-new` predates the flow: it named the Cards page's inline form, which is now
         // the flow's second page. Kept as an alias so the older captures still work.
@@ -485,49 +492,41 @@ struct PassyBarView: View {
             // Content is independent of connection state: the tabs are always
             // live and each one decides whether it has data. Gating the whole
             // body on `phase` is what made every tab render Setup before.
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    content
-                        // A short page has no scroll distance to park its tools above the
-                        // fold, so Cards with two cards could not move its header off. 800
-                        // clears the 688 panel, its 36pt header and the tallest tool row,
-                        // leaving real scroll travel above the content on every tool page.
-                        .frame(
-                            minHeight: store.scrollUpForTools && tab != .gateway ? 800 : 0,
-                            alignment: .top
-                        )
-                        // The page's one gutter. It was 16 on each side, and every row inside
-                        // already carries its own inset, so the list sat 30pt off the panel's
-                        // edge on both sides with nothing in it. 10 puts the rows where the eye
-                        // expects a list in a window this size.
-                        .padding(.horizontal, PageRowMetrics.gutter)
-                        // 14pt under a 48pt header read as a gap between two unrelated
-                        // things. The rows now start close enough to the title to belong
-                        // to it, and the reclaimed height shows more content.
-                        //
-                        // 2pt on a 40pt header, down from 4pt on 48. The header is
-                        // vertically centred, so its height is dead space on *both* sides of
-                        // the title: 48pt put 12pt of nothing above the icons and 12pt below
-                        // the title, and the first row then had its own 4pt. The title now
-                        // sits close enough to the content to read as its heading.
-                        .padding(.top, 0)
-                        .padding(.bottom, 16)
-                }
-                .scrollIndicators(.never)
-                // One height for the whole app: the flow's own, so the window does not resize
-                // when you leave Get started or move between a short page and a long one. A
-                // panel that changes size per tab reads as a different window each time.
-                .frame(maxHeight: .infinity)
-                .task(id: "\(tab.rawValue)-\(store.scrollUpForTools)") {
-                    guard store.scrollUpForTools else { return }
-                    // Let the page lay out, then open it below its tools. The search and
-                    // filter rows stay above as real scroll content, so scrolling up reaches
-                    // them the same way it reaches any other row.
-                    try? await Task.sleep(for: .milliseconds(80))
-                    guard !Task.isCancelled else { return }
-                    proxy.scrollTo(PageScrollAnchor.content, anchor: .top)
-                }
+            ScrollView(.vertical) {
+                content
+                    // A short page has no scroll distance to park its tools above the
+                    // fold, so Cards with two cards could not move its header off. 800
+                    // clears the 688 panel, its 36pt header and the tallest tool row,
+                    // leaving real scroll travel above the content on every tool page.
+                    .frame(
+                        minHeight: store.scrollUpForTools && tab != .gateway ? 800 : 0,
+                        alignment: .top
+                    )
+                    // The page's one gutter. It was 16 on each side, and every row inside
+                    // already carries its own inset, so the list sat 30pt off the panel's
+                    // edge on both sides with nothing in it. 10 puts the rows where the eye
+                    // expects a list in a window this size.
+                    .padding(.horizontal, PageRowMetrics.gutter)
+                    // 14pt under a 48pt header read as a gap between two unrelated
+                    // things. The rows now start close enough to the title to belong
+                    // to it, and the reclaimed height shows more content.
+                    //
+                    // 2pt on a 40pt header, down from 4pt on 48. The header is
+                    // vertically centred, so its height is dead space on *both* sides of
+                    // the title: 48pt put 12pt of nothing above the icons and 12pt below
+                    // the title, and the first row then had its own 4pt. The title now
+                    // sits close enough to the content to read as its heading.
+                    .padding(.top, 0)
+                    .padding(.bottom, 16)
             }
+            .scrollIndicators(.never)
+            // One height for the whole app: the flow's own, so the window does not resize
+            // when you leave Get started or move between a short page and a long one. A
+            // panel that changes size per tab reads as a different window each time.
+            .frame(maxHeight: .infinity)
+            // The position is a layout input, not an animation: the first frame of a
+            // page already has its content at the top, rather than the tools and a jump.
+            .scrollPosition(id: $scrollTarget, anchor: .top)
 
             // The appearance switch belongs to Settings, and to nothing else: it is a
             // preference of the panel, reached from the page that names preferences, and
@@ -539,6 +538,9 @@ struct PassyBarView: View {
             }
         }
         .frame(height: Self.flowHeight(.getStarted))
+        .onChange(of: store.scrollUpForTools) { _, on in
+            scrollTarget = on ? PageScrollAnchor.content(for: tab) : nil
+        }
     }
 
     /// A flow, which is not a page. No title, no destinations, no appearance switch — those
@@ -693,11 +695,21 @@ struct PassyBarView: View {
         step = first
     }
 
+    /// Moves to a page and, when the preference is on, parks it at its content in the same
+    /// state change that swaps the page. Setting the target later let the top of the page
+    /// draw for a frame first, which read as a flash on every move.
+    private func select(_ next: Tab) {
+        tab = next
+        scrollTarget = store.scrollUpForTools
+            ? PageScrollAnchor.content(for: next)
+            : nil
+    }
+
     /// Leaving the flow returns to the page you would have gone to anyway: Utility, where the
     /// new card's budget lives. Cards themselves stay one click away in the nav.
     private func closeFlow() {
         step = nil
-        tab = flowReturn
+        select(flowReturn)
     }
 
     /// A card written to the gateway from the Cards page. The gateway mints the token, and the
@@ -802,7 +814,7 @@ struct PassyBarView: View {
     /// limit and its providers are.
     private func finishFlow() {
         step = nil
-        tab = .cards
+        select(.cards)
         if let minted { cards.revealID = minted.id }
     }
 
@@ -1034,7 +1046,7 @@ struct PassyBarView: View {
                     selected: item == tab,
                     previewHover: item == initialHoverTab
                 ) {
-                    tab = item
+                    select(item)
                 }
             }
         }
@@ -1048,7 +1060,7 @@ struct PassyBarView: View {
         case .active:
             UtilityScreen(
                 hasProviders: !(gateway.settings.providers ?? []).isEmpty,
-                onOpenConnections: { tab = .providers },
+                onOpenConnections: { select(.providers) },
                 contributions: Sample.enabled ? nil : { store.utilityContributions(in: $0) },
                 rows: Sample.enabled ? nil : { store.utilityRows(in: $0) },
                 open: utilityOpen,
@@ -1068,7 +1080,7 @@ struct PassyBarView: View {
         // the panel's own state rather than a second navigation of its own.
         case .models:
             ModelsScreen(
-                onOpenConnections: { tab = .providers },
+                onOpenConnections: { select(.providers) },
                 api: connectionsAPI,
                 // The page's eye is the store's filter, not a second private one: the count
                 // in the header reads the store, so a private flag left the header claiming
@@ -1081,7 +1093,7 @@ struct PassyBarView: View {
             )
         case .tracing:
             UsageScreen(
-                onOpenCards: { tab = .cards },
+                onOpenCards: { select(.cards) },
                 query: usageQuery ?? "",
                 // Nil when the capture did not ask for one, so the page opens at the range
                 // the app was left at rather than at today.
@@ -1127,11 +1139,11 @@ struct PassyBarView: View {
                 onRotateCard: { card in await rotateCard(card) },
                 onOpenConnections: {
                     shelf = .subscriptions
-                    tab = .providers
+                    select(.providers)
                 },
                 onOpenTraces: {
                     shelf = .traces
-                    tab = .providers
+                    select(.providers)
                 }
             )
         case .gateway:
