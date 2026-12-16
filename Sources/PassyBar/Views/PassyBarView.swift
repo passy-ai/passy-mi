@@ -488,6 +488,14 @@ struct PassyBarView: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     content
+                        // A short page has no scroll distance to park its tools above the
+                        // fold, so Cards with two cards could not move its header off. 800
+                        // clears the 688 panel, its 36pt header and the tallest tool row,
+                        // leaving real scroll travel above the content on every tool page.
+                        .frame(
+                            minHeight: store.scrollUpForTools && tab != .gateway ? 800 : 0,
+                            alignment: .top
+                        )
                         // The page's one gutter. It was 16 on each side, and every row inside
                         // already carries its own inset, so the list sat 30pt off the panel's
                         // edge on both sides with nothing in it. 10 puts the rows where the eye
