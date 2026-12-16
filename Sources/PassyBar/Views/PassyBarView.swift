@@ -485,30 +485,41 @@ struct PassyBarView: View {
             // Content is independent of connection state: the tabs are always
             // live and each one decides whether it has data. Gating the whole
             // body on `phase` is what made every tab render Setup before.
-            ScrollView(.vertical) {
-                content
-                    // The page's one gutter. It was 16 on each side, and every row inside
-                    // already carries its own inset, so the list sat 30pt off the panel's
-                    // edge on both sides with nothing in it. 10 puts the rows where the eye
-                    // expects a list in a window this size.
-                    .padding(.horizontal, PageRowMetrics.gutter)
-                    // 14pt under a 48pt header read as a gap between two unrelated
-                    // things. The rows now start close enough to the title to belong
-                    // to it, and the reclaimed height shows more content.
-                    //
-                    // 2pt on a 40pt header, down from 4pt on 48. The header is
-                    // vertically centred, so its height is dead space on *both* sides of
-                    // the title: 48pt put 12pt of nothing above the icons and 12pt below
-                    // the title, and the first row then had its own 4pt. The title now
-                    // sits close enough to the content to read as its heading.
-                    .padding(.top, 0)
-                    .padding(.bottom, 16)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    content
+                        // The page's one gutter. It was 16 on each side, and every row inside
+                        // already carries its own inset, so the list sat 30pt off the panel's
+                        // edge on both sides with nothing in it. 10 puts the rows where the eye
+                        // expects a list in a window this size.
+                        .padding(.horizontal, PageRowMetrics.gutter)
+                        // 14pt under a 48pt header read as a gap between two unrelated
+                        // things. The rows now start close enough to the title to belong
+                        // to it, and the reclaimed height shows more content.
+                        //
+                        // 2pt on a 40pt header, down from 4pt on 48. The header is
+                        // vertically centred, so its height is dead space on *both* sides of
+                        // the title: 48pt put 12pt of nothing above the icons and 12pt below
+                        // the title, and the first row then had its own 4pt. The title now
+                        // sits close enough to the content to read as its heading.
+                        .padding(.top, 0)
+                        .padding(.bottom, 16)
+                }
+                .scrollIndicators(.never)
+                // One height for the whole app: the flow's own, so the window does not resize
+                // when you leave Get started or move between a short page and a long one. A
+                // panel that changes size per tab reads as a different window each time.
+                .frame(maxHeight: .infinity)
+                .task(id: "\(tab.rawValue)-\(store.scrollUpForTools)") {
+                    guard store.scrollUpForTools else { return }
+                    // Let the page lay out, then open it below its tools. The search and
+                    // filter rows stay above as real scroll content, so scrolling up reaches
+                    // them the same way it reaches any other row.
+                    try? await Task.sleep(for: .milliseconds(80))
+                    guard !Task.isCancelled else { return }
+                    proxy.scrollTo(PageScrollAnchor.content, anchor: .top)
+                }
             }
-            .scrollIndicators(.never)
-            // One height for the whole app: the flow's own, so the window does not resize
-            // when you leave Get started or move between a short page and a long one. A
-            // panel that changes size per tab reads as a different window each time.
-            .frame(maxHeight: .infinity)
 
             // The appearance switch belongs to Settings, and to nothing else: it is a
             // preference of the panel, reached from the page that names preferences, and
@@ -1119,6 +1130,10 @@ struct PassyBarView: View {
             SettingsScreen(
                 gateway: gateway,
                 api: connectionsAPI,
+                scrollUpForTools: Binding(
+                    get: { store.scrollUpForTools },
+                    set: { store.scrollUpForTools = $0 }
+                ),
                 onNewKey: {
                     // The key step of onboarding, which is the same page the flow reaches
                     // through Continue: one component, entered twice.

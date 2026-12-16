@@ -242,6 +242,7 @@ struct CardsScreen: View {
             }
             .padding(.top, 4)
             .padding(.bottom, 4)
+            .id(PageScrollAnchor.content)
         }
         // The reveal is one visit's: the probe has fired by the time this runs, and a card
         // added now must not pull the list the next time the page is opened.

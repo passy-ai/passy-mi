@@ -705,6 +705,18 @@ final class UsageStore {
         return stored
     }
 
+    /// Whether pages open at their content, with the search and filter row above the
+    /// fold. Off by default, so a page still opens with its tools in reach.
+    var scrollUpForTools: Bool = UsageStore.storedScrollUpForTools {
+        didSet { UserDefaults.standard.set(scrollUpForTools, forKey: Self.scrollUpForToolsKey) }
+    }
+
+    private static let scrollUpForToolsKey = "passy.pages.scrollUpForTools"
+
+    private static var storedScrollUpForTools: Bool {
+        UserDefaults.standard.bool(forKey: scrollUpForToolsKey)
+    }
+
     func toggleTheme() {
         theme = theme.next
     }

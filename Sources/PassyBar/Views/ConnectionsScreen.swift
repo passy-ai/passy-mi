@@ -65,11 +65,14 @@ struct ConnectionsScreen: View {
         VStack(alignment: .leading, spacing: 4) {
             header.liftsOpenChipMenu()
 
-            if model.shelf == .traces {
-                tracesList
-            } else {
-                providersList
+            VStack(alignment: .leading, spacing: 0) {
+                if model.shelf == .traces {
+                    tracesList
+                } else {
+                    providersList
+                }
             }
+            .id(PageScrollAnchor.content)
         }
         // The count under every row is the gateway's, so it is read when the page appears —
         // and again after each change, from the model's own actions. `apiID` is the port:

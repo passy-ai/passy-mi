@@ -2,6 +2,12 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
+/// One ID shared by every page for the first view under its tools. The panel scrolls to
+/// this instead of the page top when the person asks to scroll up for the tools.
+enum PageScrollAnchor {
+    static let content = "passy.page.content"
+}
+
 /// The tokens and controls the designed pages share.
 ///
 /// Cards and Settings come from the same web prototype (`app/globals.css` and the

@@ -299,6 +299,7 @@ private struct SpendCard: View {
             // across the panel. Six keeps it a separate object while matching the rows'
             // gutter, since the two have to line up down the page.
             .padding(.horizontal, 6)
+            .id(PageScrollAnchor.content)
         }
     }
 

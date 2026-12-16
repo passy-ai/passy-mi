@@ -93,6 +93,7 @@ struct UsageScreen: View {
             chipRow.liftsOpenChipMenu()
 
             summaryCard
+                .id(PageScrollAnchor.content)
 
             // The log hangs off the card the way the Models list hangs off its filters: the
             // first row's own padding is the gap, not a stack gap plus it. One 8pt step, so

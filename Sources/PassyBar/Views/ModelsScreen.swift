@@ -68,39 +68,42 @@ struct ModelsScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             filterRow.liftsOpenChipMenu()
 
-            if rows.isEmpty, loading {
-                Text("Loading models…")
-                    .font(.system(size: 11))
-                    .foregroundStyle(PageStyle.muted(theme))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-            } else if rows.isEmpty {
-                if model.rows.isEmpty {
-                    // Short, and the destination is a link rather than a sentence about the
-                    // destination: models appear when a provider is connected, and that
-                    // happens on Connections.
-                    HStack(spacing: 4) {
-                        Text("No models. Add a provider on")
-                        Button("Connections") { onOpenConnections() }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(PageStyle.ink(theme).opacity(0.85))
-                            .underline()
-                            .help("Open Connections")
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(PageStyle.muted(theme))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
-                } else {
-                    Text("No models match these filters.")
+            VStack(alignment: .leading, spacing: 0) {
+                if rows.isEmpty, loading {
+                    Text("Loading models…")
                         .font(.system(size: 11))
                         .foregroundStyle(PageStyle.muted(theme))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
+                } else if rows.isEmpty {
+                    if model.rows.isEmpty {
+                        // Short, and the destination is a link rather than a sentence about the
+                        // destination: models appear when a provider is connected, and that
+                        // happens on Connections.
+                        HStack(spacing: 4) {
+                            Text("No models. Add a provider on")
+                            Button("Connections") { onOpenConnections() }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(PageStyle.ink(theme).opacity(0.85))
+                                .underline()
+                                .help("Open Connections")
+                        }
+                        .font(.system(size: 11))
+                        .foregroundStyle(PageStyle.muted(theme))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
+                    } else {
+                        Text("No models match these filters.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(PageStyle.muted(theme))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                    }
+                } else {
+                    list
                 }
-            } else {
-                list
             }
+            .id(PageScrollAnchor.content)
         }
         .task {
             if !seededQuery, !initialQuery.isEmpty {

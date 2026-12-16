@@ -23,6 +23,8 @@ struct SettingsScreen: View {
     /// The gateway's own client, for the one row that reads the database rather than a file
     /// beside it: the history export.
     var api: PassyClient?
+    /// The panel preference for opening pages below their search and filter row.
+    var scrollUpForTools: Binding<Bool>
     /// Onboarding, reached from here rather than from an icon in the header.
     var onNewKey: () -> Void
     var onStartSetup: () -> Void
@@ -131,6 +133,9 @@ struct SettingsScreen: View {
             getStartedSection
             #endif
             appSection
+            // Pages sits beside App, near the foot: it is about how the panel reads rather
+            // than how the gateway runs, and it belongs after the sections that set up data.
+            pagesSection
             // Feedback closes the page: it is about what is missing from all of it, so it
             // reads last, after the sections it might be about.
             feedbackSection
@@ -935,6 +940,30 @@ struct SettingsScreen: View {
             NSWorkspace.shared.open(AppLinks.releases)
         case let .unreachable(reason):
             update = reason
+        }
+    }
+
+    // MARK: Pages
+
+    /// Open each page below its search and filter row. The row is still there, above the
+    /// content, so scrolling up reaches it; it is not a second toolbar and nothing is hidden.
+    private var pagesSection: some View {
+        PageSection(
+            label: "Pages",
+            sentence: "Open at the content. Scroll up to reveal search and filters."
+        ) {
+            HStack(spacing: 12) {
+                Text("Start below tools")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(PageStyle.muted(theme))
+
+                Spacer(minLength: 0)
+
+                PageSwitch(on: scrollUpForTools.wrappedValue) { on in
+                    scrollUpForTools.wrappedValue = on
+                }
+                .help("Open pages below the search and filter row; scroll up to show it")
+            }
         }
     }
 
