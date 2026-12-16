@@ -1,7 +1,7 @@
 # Passy Mi
 
 <p align="center">
-  <a href="screenshots/utility.png"><img src="screenshots/utility.png" alt="Passy Mi Utility screen" width="520"></a>
+  <a href="screenshots/utility.png"><img src="screenshots/utility.png" alt="Passy Mi Utility screen" width="760"></a>
 </p>
 
 Passy Mi is in public beta. The core gateway and features have been tested, not every provider or subscription. If one gives you trouble, build from source and send a PR with the fix. It only takes a few minutes.
