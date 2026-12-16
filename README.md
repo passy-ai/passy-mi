@@ -106,8 +106,7 @@ login. Where a vendor's terms matter to you, read them: this app does not decide
 
 ## Licence
 
-MIT. See `LICENSE`. Third-party work, including the bundled gateway and the vendor marks, is
-listed in `NOTICE.md`.
+MIT. See `LICENSE`. Third-party work, including the vendor marks, is listed in `NOTICE.md`.
 
 ## Screenshots
 

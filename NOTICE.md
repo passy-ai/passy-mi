@@ -3,11 +3,6 @@
 Passy Mi is MIT licensed (see `LICENSE`). It carries other people's work, and this is where
 that is written down.
 
-## The local gateway
-
-`gateway/` is Manifest's own gateway, `github.com/mnfst/llm-gateway`, the same code and the
-same MIT terms as the rest of this repository: Copyright (c) 2026 MNFST, Inc.
-
 ## Go dependencies
 
 | Module | Licence |
