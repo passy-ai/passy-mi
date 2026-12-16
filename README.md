@@ -1,5 +1,9 @@
 # Passy Mi
 
+<p align="center">
+  <a href="screenshots/utility.png"><img src="screenshots/utility.png" alt="Passy Mi Utility screen" width="520"></a>
+</p>
+
 Passy Mi is in public beta. The core gateway and features have been tested, not every provider or subscription. If one gives you trouble, build from source and send a PR with the fix. It only takes a few minutes.
 
 A menubar app that runs an OpenAI-compatible gateway on your own Mac, so your agents can use
@@ -7,6 +11,16 @@ the subscriptions and API keys you already pay for through one URL: `http://127.
 
 One status item, no Dock icon, no account. Everything it knows is files under
 `~/Library/Application Support/passybar/`.
+
+<p align="center">
+  <a href="screenshots/usage.png"><img src="screenshots/usage.png" alt="Passy Mi Usage screen" width="240"></a>
+  <a href="screenshots/models.png"><img src="screenshots/models.png" alt="Passy Mi Models screen" width="240"></a>
+  <a href="screenshots/connections.png"><img src="screenshots/connections.png" alt="Passy Mi Connections screen" width="240"></a>
+</p>
+<p align="center">
+  <a href="screenshots/cards.png"><img src="screenshots/cards.png" alt="Passy Mi Cards screen" width="240"></a>
+  <a href="screenshots/settings.png"><img src="screenshots/settings.png" alt="Passy Mi Settings screen" width="240"></a>
+</p>
 
 ## The flow
 
@@ -94,3 +108,7 @@ login. Where a vendor's terms matter to you, read them: this app does not decide
 
 MIT. See `LICENSE`. Third-party work, including the bundled gateway and the vendor marks, is
 listed in `NOTICE.md`.
+
+## Screenshots
+
+[Utility](screenshots/utility.png) | [Usage](screenshots/usage.png) | [Models](screenshots/models.png) | [Connections](screenshots/connections.png) | [Cards](screenshots/cards.png) | [Settings](screenshots/settings.png)
