@@ -314,6 +314,10 @@ actor PassyClient {
 
         struct Provider: Decodable {
             var providerId: String?
+            /// The connection row itself. The vendor slug is not enough: two custom
+            /// connections share one slug, and a card names connection ids. Reading this
+            /// lets the Models page say which card routes a model.
+            var connectionId: String?
             /// The connection's own name, when the gateway sends one. This gateway does:
             /// a card can reach two connections of the same kind, and "openai" alone
             /// would not say which.
@@ -329,6 +333,7 @@ actor PassyClient {
             // vendor the model happened to travel through.
             enum CodingKeys: String, CodingKey {
                 case providerId = "provider_id"
+                case connectionId = "connection_id"
                 case vision, streaming, reasoning, name
             }
         }

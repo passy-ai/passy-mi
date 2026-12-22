@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var refreshTimer: Timer?
     private var captureTo: String?
     private var backdropWindow: NSWindow?
+    private var statusMenu: StatusMenuController?
     /// The local gateway. One controller for the process, not for the popover: the
     /// popover is rebuilt whenever it opens, and a gateway that restarted with it would
     /// lose its port and drop every agent's next request.
@@ -603,29 +604,68 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    /// The two things a status item is expected to offer: a way out, and a way forward.
+    /// The status item's right-click menu, drawn by the app.
     private func showStatusMenu() {
         guard let button = statusItem.button else { return }
-        let menu = NSMenu()
-        let check = NSMenuItem(
-            title: "Check for Updates...",
-            action: #selector(checkForUpdates),
-            keyEquivalent: ""
-        )
-        check.target = self
-        menu.addItem(check)
-        menu.addItem(.separator())
-        let close = NSMenuItem(title: "Close Passy Mi", action: #selector(closeApp), keyEquivalent: "")
-        close.target = self
-        menu.addItem(close)
+        statusMenu?.close()
+        statusMenu = nil
+        gateway.reloadSettings()
 
-        // Popped up under the item rather than installed as `statusItem.menu`: a permanent
-        // menu makes the item stop reporting clicks, and this panel opens on a left click.
-        menu.popUp(
-            positioning: nil,
-            at: NSPoint(x: 0, y: button.bounds.height + 4),
-            in: button
-        )
+        let activeCards = (gateway.settings.cards ?? []).filter { $0.archived != true }
+        let entries: [StatusMenuEntry] = [
+            .item(
+                title: "Copy Gateway URL",
+                enabled: gateway.endpointURL() != nil,
+                action: { [weak self] in self?.copyGatewayURL() }
+            ),
+            .submenu(
+                title: "Cards",
+                items: activeCards.map { card in
+                    StatusMenuSubItem(
+                        title: card.name,
+                        enabled: true,
+                        action: { [weak self] in self?.gateway.copyCardToken(card) }
+                    )
+                }
+            ),
+            .item(
+                title: "Check for Updates...",
+                enabled: true,
+                action: { [weak self] in self?.checkForUpdates() }
+            ),
+            .separator,
+            .item(
+                title: "Close Passy Mi",
+                enabled: true,
+                action: { [weak self] in self?.closeApp() }
+            ),
+        ]
+        let rawTheme = UserDefaults.standard.string(forKey: "passy.theme")
+        let theme = rawTheme.flatMap(Passy.Theme.init(rawValue:)) ?? .dark
+        let appearance = NSAppearance(named: theme == .light ? .aqua : .darkAqua)
+            ?? NSApp.effectiveAppearance
+        let controller = StatusMenuController(entries: entries, appearance: appearance)
+        statusMenu = controller
+        controller.show(relativeTo: button) { [weak self, weak controller] in
+            if self?.statusMenu === controller {
+                self?.statusMenu = nil
+            }
+        }
+    }
+
+    @objc private func copyGatewayURL() {
+        gateway.copyBaseURL()
+    }
+
+    /// The menu's way to Cards: open the panel there when it is closed, and point an already
+    /// open panel at it. The notification is posted after the show so the page is built when
+    /// the tab change arrives.
+    @objc private func openCards() {
+        let wasShown = popover.isShown
+        if !wasShown { toggle(animated: true) }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .passyOpenTab, object: Tab.cards.rawValue)
+        }
     }
 
     @objc private func closeApp() {
@@ -937,6 +977,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
 extension Notification.Name {
     static let passyRefreshTick = Notification.Name("passy.refresh.tick")
+    /// A status-menu shortcut naming the page it should open, e.g. Cards.
+    static let passyOpenTab = Notification.Name("passy.open.tab")
     /// Posted after a reset has wiped the install, so the panel can leave whatever page it
     /// was on and open Get started: a reset that left the settings page on screen looked
     /// like a page that had emptied itself rather than a fresh install.

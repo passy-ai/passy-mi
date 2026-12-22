@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The reference's icons, drawn from the reference's geometry.
@@ -33,6 +34,7 @@ enum LucideIcon: String, CaseIterable, Sendable {
     case keyRound = "key-round"
     case layoutGrid = "layout-grid"
     case library = "library"
+    case link = "link"
     case loaderCircle = "loader-circle"
     case messageSquare = "message-square"
     case moon = "moon"
@@ -93,6 +95,7 @@ extension LucideIcon {
         case "eye.fill", "eye.slash": self = .eyeClosed
         // The reference's copy: two sheets, which is what its cards and settings both draw.
         case "doc.on.doc": self = .copy
+        case "link": self = .link
         case "square.and.arrow.down": self = .download
         case "trash": self = .trash
         case "bolt.horizontal": self = .batteryFull
@@ -121,6 +124,31 @@ struct LucideGlyph: View {
             )
             .frame(width: size, height: size)
             .accessibilityHidden(true)
+    }
+}
+
+extension LucideIcon {
+    /// A template image for AppKit surfaces such as the menubar's right-click menu. AppKit
+    /// recolours a template to the menu's appearance and highlight, and the geometry is the
+    /// same one the panel draws, so a menu icon and a page icon are one drawing.
+    @MainActor
+    func menuImage(size: CGFloat = 14, stroke: CGFloat = 2) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            // Lucide's box is y-down and NSImage is y-up, so turn the path over before
+            // drawing it: an upside-down refresh arrow reads as a different icon.
+            context.translateBy(x: 0, y: size)
+            context.scaleBy(x: 1, y: -1)
+            context.addPath(LucideGeometry.path(for: self, scale: size / 24).cgPath)
+            context.setLineWidth(stroke * size / 24)
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            context.setStrokeColor(NSColor.black.cgColor)
+            context.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 }
 
@@ -272,6 +300,10 @@ enum LucideGeometry {
             .path("M12 6v14"),
             .path("M8 8v12"),
             .path("M4 4v16"),
+        ],
+        .link: [
+            .path("M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"),
+            .path("M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"),
         ],
         .loaderCircle: [
             .path("M21 12a9 9 0 1 1-6.219-8.56"),

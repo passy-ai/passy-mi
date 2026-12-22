@@ -93,6 +93,7 @@ struct UsageScreen: View {
             chipRow.liftsOpenChipMenu()
 
             summaryCard
+                .zIndex(model.hoveredBucket != nil || model.hoveredStrip ? 2 : 0)
                 .id(PageScrollAnchor.content(for: .tracing))
 
             // The log hangs off the card the way the Models list hangs off its filters: the
@@ -258,6 +259,8 @@ struct UsageScreen: View {
                     }
                 )
                 .padding(.top, 2)
+                // Its card now opens below the strip, over the chart and the rows under it.
+                .zIndex(model.hoveredStrip ? 2 : 0)
             }
 
             if model.sortedRows.isEmpty {
@@ -371,7 +374,7 @@ struct UsageTokenTrace: View {
     var on: Bool
     var onHover: (Bool) -> Void
     /// The strip and its card are two targets with one hold, for the same reason the chart's
-    /// column and card are: the card hangs above the strip with a gap between, so the pointer
+    /// column and card are: the card hangs below the strip with a gap between, so the pointer
     /// leaves the strip before it reaches the card.
     @State private var hold = HoverHold()
 
@@ -392,7 +395,9 @@ struct UsageTokenTrace: View {
                 } footer: {
                     UsageTipTotal(label: "Total", value: UsageFormat.compact(total))
                 }
-                .alignmentGuide(.top) { $0[.bottom] + 8 }
+                // Open below the strip, so the card never covers the summary above it and the
+                // pointer can travel straight down into the rows and scroll them.
+                .alignmentGuide(.top) { $0[.top] - 8 }
                 .compositingGroup()
                 .opacity(on ? 1 : 0)
                 // The card counts as its own target while it is on screen, so the plot behind
@@ -433,6 +438,7 @@ private struct UsageChart: View {
     @Environment(\.passyTheme) private var theme
     var model: UsageModel
     @State private var plotWidth: CGFloat = 358
+    @State private var hoverIndex: Int?
 
     private var buckets: [UsageBucket] { model.chart.buckets }
     private var peak: Double {
@@ -448,6 +454,10 @@ private struct UsageChart: View {
     /// the bars still have three gridlines and a whole day of buckets, and the log underneath
     /// is what the page is actually for.
     private let height: CGFloat = 72
+    /// The axis sits four points under the plot and its 8.5pt type is another ten tall. A
+    /// card placed under the plot leaves that whole line readable above it.
+    private let axisGap: CGFloat = 4
+    private let axisHeight: CGFloat = 10
 
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
@@ -489,6 +499,23 @@ private struct UsageChart: View {
                     column(bucket, index: index)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    guard plotWidth > 0, !buckets.isEmpty else { return }
+                    let stride = (plotWidth + 2) / CGFloat(buckets.count)
+                    let index = min(max(Int(point.x / stride), 0), buckets.count - 1)
+                    guard hoverIndex != index else { return }
+                    hoverIndex = index
+                    model.holdBucket(index)
+                case .ended:
+                    guard let index = hoverIndex else { return }
+                    hoverIndex = nil
+                    model.releaseBucket(index)
+                }
+            }
         }
         .frame(height: height)
         .background {
@@ -498,7 +525,7 @@ private struct UsageChart: View {
                     .onChange(of: proxy.size.width) { _, width in plotWidth = width }
             }
         }
-        .overlay(alignment: .bottomLeading) {
+        .overlay(alignment: .topLeading) {
             // An empty bucket has nothing to name, so it opens no card. The reference does
             // the same: pointing at a gap should not report "Total 0".
             if let index = model.hoveredBucket,
@@ -546,14 +573,6 @@ private struct UsageChart: View {
         // height and full width.
         .frame(maxWidth: 14)
         .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                model.holdBucket(index)
-            } else {
-                model.releaseBucket(index)
-            }
-        }
     }
 
     /// The axis is the same grid as the bars: each label centred on its own column and allowed
@@ -573,28 +592,20 @@ private struct UsageChart: View {
         }
     }
 
-    /// The card hangs above the plot, not on top of it.
+    /// The card opens below the chart, not above it and not on top of it.
     ///
-    /// Drawn inside the plot it covered the bars it was describing — the column under the
-    /// pointer was the one thing on the chart you could no longer read — and the alignment
-    /// guide that was meant to lift it only moved it to the plot's top edge.
-    ///
-    /// It is anchored by its *bottom* edge and lifted by the plot's own height, so the card
-    /// clears the plot whatever height it ends up being: one row for one model, six for six.
-    /// Measuring the card instead put it a frame late, which is invisible live and wrong in a
-    /// snapshot. Horizontally it stays inside the plot.
+    /// Above the plot it covered the search field, the filter chips and the summary it was
+    /// explaining, and near the top of the panel it had nowhere left to go. Below the axis
+    /// it stays inside the page's reading order, leaves every bar readable, and gives the
+    /// pointer a straight path down into the list it can scroll. Horizontally it stays
+    /// inside the plot.
     private func tip(_ bucket: UsageBucket, index: Int) -> some View {
         let centre = (CGFloat(index) + 0.5) / CGFloat(max(1, buckets.count)) * plotWidth
         let x = min(max(0, centre - 106), max(0, plotWidth - 212))
 
         // The models that spent the most, in a list five rows tall that scrolls past that.
-        //
-        // The card grows upward from the plot, and a day with twenty models in it grew it past
-        // the top of the panel: the title and the first rows were drawn above the visible area,
-        // so the card explaining the column was itself the thing you could not read. Folding the
-        // rest into one "13 more" row kept it inside the panel but hid the models behind that
-        // count, and the card closed before the pointer could get to it, so the list could be
-        // neither read nor scrolled. A sized list is both.
+        // The card is anchored below the chart's axis, so a day with twenty models stays a
+        // readable, scrollable list instead of growing upward off the panel.
         let rows = bucket.slices.sorted { $0.value > $1.value }
 
         return UsageTipCard(width: 212, title: bucket.stamp) {
@@ -606,9 +617,9 @@ private struct UsageChart: View {
                 money: UsageFormat.usd2(bucket.spent)
             )
         }
-        .offset(x: x, y: -(height + 8))
+        .offset(x: x, y: height + axisGap + axisHeight + 8)
         // The card is part of the target, not a picture of it: the pointer has to cross the gap
-        // above the plot to reach it, and it has to stay a target while the list inside it is
+        // below the axis to reach it, and it has to stay a target while the list inside it is
         // being scrolled.
         .onHover { inside in
             if inside {
@@ -624,9 +635,9 @@ private struct UsageChart: View {
 
 /// The models a bucket is made of: five rows tall, scrollable past that.
 ///
-/// The height is the reason this is a list rather than the rows: the card is anchored above the
-/// plot, near the top of the page, so it may grow only a little before it runs off the panel.
-/// Five rows fit, and the wheel reads the rest without the card moving.
+/// The height is the reason this is a list rather than the rows: the card is anchored
+/// below the chart, so it may grow only so far before it runs off the panel. Five rows
+/// fit, and the wheel reads the rest without the card moving.
 private struct UsageTipList: View {
     @Environment(\.passyTheme) private var theme
     var rows: [UsageSlice]
@@ -989,9 +1000,9 @@ private struct UsageTraceBar: View {
     @Environment(\.passyTheme) private var theme
     var request: UsageRequest
     var model: UsageModel
-    /// The bar and its card are two targets with one hold: the card hangs above the bar and
-    /// crosses the row above, so a pointer crossing onto it must keep this trace open and
-    /// must not let the trace behind the card open its own.
+    /// The bar and its card are two targets with one hold: the card hangs below the bar, so
+    /// a pointer crossing onto it must keep this trace open and must not let another trace
+    /// behind the card open its own.
     @State private var hold = HoverHold()
 
     private var leaves: [UsageSpan] { request.spans.leaves }
@@ -1014,7 +1025,7 @@ private struct UsageTraceBar: View {
                 } footer: {
                     UsageTipTotal(label: "Total", value: UsageFormat.ms(total))
                 }
-                .alignmentGuide(.top) { $0[.bottom] + 8 }
+                .alignmentGuide(.top) { $0[.top] - 8 }
                 .compositingGroup()
                 .opacity(on ? 1 : 0)
                 .allowsHitTesting(on)

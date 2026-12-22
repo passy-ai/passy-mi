@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The four destinations.
@@ -63,6 +64,8 @@ struct PassyBarView: View {
     /// so a tool page opens at its content instead of drawing the top of the page and then
     /// jumping down.
     @State private var scrollTarget: String?
+    @State private var modelsVisible = 0
+    @State private var modelsTotal = 0
     /// The introduction flow, when one is running. Owned here because it replaces the whole
     /// panel — no title, no tabs — and because it is entered from two places: Settings, and
     /// the Cards page's `+`.
@@ -129,6 +132,9 @@ struct PassyBarView: View {
     private let utilityRange: String?
     private let utilityArranging: Bool
     private let utilityHover: String?
+    /// Capture-only: what the Utility page's search field starts with, so a filtered list can
+    /// be photographed the same way the Usage page's can.
+    private let utilityQuery: String?
     /// Capture-only: a row held mid-drag.
     private let utilityDrag: String?
     private let utilityTip: String?
@@ -240,6 +246,7 @@ struct PassyBarView: View {
         utilityRange: String? = nil,
         utilityArranging: Bool = false,
         utilityHover: String? = nil,
+        utilityQuery: String? = nil,
         utilityDrag: String? = nil,
         utilityTip: String? = nil,
         utilityCap: String? = nil,
@@ -316,6 +323,7 @@ struct PassyBarView: View {
         self.utilityRange = utilityRange
         self.utilityArranging = utilityArranging
         self.utilityHover = utilityHover
+        self.utilityQuery = utilityQuery
         self.utilityDrag = utilityDrag
         self.utilityTip = utilityTip
         self.utilityCap = utilityCap
@@ -411,6 +419,10 @@ struct PassyBarView: View {
         .onReceive(NotificationCenter.default.publisher(for: .passyRefreshTick)) { _ in
             Task { await store.refreshQuietly() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .passyOpenTab)) { note in
+            guard let raw = note.object as? String, let next = Tab(rawValue: raw) else { return }
+            select(next)
+        }
         // A reset leaves nothing to look at, so it leaves the page too: the panel opens on
         // the flow a first run opens on.
         .onReceive(NotificationCenter.default.publisher(for: .passyDidReset)) { _ in
@@ -492,6 +504,7 @@ struct PassyBarView: View {
             // Content is independent of connection state: the tabs are always
             // live and each one decides whether it has data. Gating the whole
             // body on `phase` is what made every tab render Setup before.
+            ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 content
                     // A short page has no scroll distance to park its tools above the
@@ -527,6 +540,26 @@ struct PassyBarView: View {
             // The position is a layout input, not an animation: the first frame of a
             // page already has its content at the top, rather than the tools and a jump.
             .scrollPosition(id: $scrollTarget, anchor: .top)
+            // Opening the panel again must not inherit the tools left on screen from the
+            // previous visit. The scroll target can already equal this page's anchor, so
+            // assigning it again is a no-op; scroll explicitly after the view is laid out.
+            .onReceive(NotificationCenter.default.publisher(for: NSPopover.didShowNotification)) { _ in
+                guard store.scrollUpForTools else { return }
+                let anchor = PageScrollAnchor.content(for: tab)
+                DispatchQueue.main.async {
+                    proxy.scrollTo(anchor, anchor: .top)
+                }
+            }
+            // The same retry for a page change whose new anchor is not registered on the
+            // frame that swaps the page.
+            .onChange(of: tab) { _, next in
+                guard store.scrollUpForTools else { return }
+                let anchor = PageScrollAnchor.content(for: next)
+                DispatchQueue.main.async {
+                    proxy.scrollTo(anchor, anchor: .top)
+                }
+            }
+            }
 
             // The appearance switch belongs to Settings, and to nothing else: it is a
             // preference of the panel, reached from the page that names preferences, and
@@ -901,15 +934,14 @@ struct PassyBarView: View {
             // a count is part of the title, and mono digits made it read as an instrument
             // bolted to a page. The eye and its second number are gone: the vision filter
             // already has a control in the row below, and two of them counted the list twice.
-            if tab == .models, !store.catalogue.isEmpty {
-                Text(store.isCatalogueFiltered
-                     ? "\(rows.count) of \(store.catalogueModels)"
-                     : "\(store.catalogueModels)")
+            if tab == .models, modelsTotal > 0 || !store.catalogue.isEmpty {
+                let total = modelsTotal > 0 ? modelsTotal : store.catalogueModels
+                Text(modelsVisible < total ? "\(modelsVisible) of \(total)" : "\(total)")
                     .font(.system(size: 12))
                     .foregroundStyle(Passy.muted(theme))
                     .lineLimit(1)
                     .fixedSize()
-                    .help("\(store.catalogueModels) models")
+                    .help("\(total) models")
                     .padding(.leading, 1)
 
 
@@ -1061,6 +1093,7 @@ struct PassyBarView: View {
             UtilityScreen(
                 hasProviders: !(gateway.settings.providers ?? []).isEmpty,
                 onOpenConnections: { select(.providers) },
+                query: utilityQuery ?? "",
                 contributions: Sample.enabled ? nil : { store.utilityContributions(in: $0) },
                 rows: Sample.enabled ? nil : { store.utilityRows(in: $0) },
                 open: utilityOpen,
@@ -1082,6 +1115,9 @@ struct PassyBarView: View {
             ModelsScreen(
                 onOpenConnections: { select(.providers) },
                 api: connectionsAPI,
+                cards: gateway.settings.cards ?? [],
+                providers: gateway.settings.providers ?? [],
+                gatewayURL: gateway.endpointURL(),
                 // The page's eye is the store's filter, not a second private one: the count
                 // in the header reads the store, so a private flag left the header claiming
                 // the whole catalogue while the list showed eight vision models.
@@ -1089,7 +1125,11 @@ struct PassyBarView: View {
                     get: { store.visionOnly },
                     set: { store.visionOnly = $0 }
                 ),
-                initialQuery: modelsQuery
+                initialQuery: modelsQuery,
+                onCounts: { visible, total in
+                    modelsVisible = visible
+                    modelsTotal = total
+                }
             )
         case .tracing:
             UsageScreen(

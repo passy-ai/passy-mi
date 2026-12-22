@@ -372,6 +372,10 @@ enum Snapshot {
         if let i = args.firstIndex(of: "--util-model"), i + 1 < args.count {
             utilityModel = args[i + 1]
         }
+        var utilityQuery: String?
+        if let i = args.firstIndex(of: "--util-query"), i + 1 < args.count {
+            utilityQuery = args[i + 1]
+        }
 
         // `--usage-query <text>` types into the field (a date window, a day word, an id),
         // `--usage-range <Today…>` sets the mode chip, `--usage-open <id>` reveals a row's
@@ -598,6 +602,7 @@ enum Snapshot {
             utilityCap: utilityCap,
             utilityCard: utilityCard,
             utilityModel: utilityModel,
+            utilityQuery: utilityQuery,
             usageQuery: usageQuery,
             usageRange: usageRange,
             usageOpen: usageOpen,
@@ -739,6 +744,7 @@ enum Snapshot {
         utilityHover: String? = nil, utilityDrag: String? = nil,
         utilityTip: String? = nil, utilityCap: String? = nil,
         utilityCard: String? = nil, utilityModel: String? = nil,
+        utilityQuery: String? = nil,
         usageQuery: String? = nil, usageRange: String? = nil, usageOpen: String? = nil,
         usageTip: String? = nil, usageCard: String? = nil, usageModel: String? = nil,
         setup: SetupArgs = SetupArgs()
@@ -915,6 +921,7 @@ enum Snapshot {
             utilityRange: utilityRange,
             utilityArranging: utilityArranging,
             utilityHover: utilityHover,
+            utilityQuery: utilityQuery,
             utilityDrag: utilityDrag,
             utilityTip: utilityTip,
             utilityCap: utilityCap,

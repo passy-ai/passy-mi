@@ -25,6 +25,7 @@ struct UtilityScreen: View {
     @Environment(\.passyTheme) private var theme
 
     @State private var model: UtilityModel
+    @FocusState private var focused: Bool
 
     /// Whether any provider is connected. The difference between "nothing is connected" and
     /// "nothing here has a limit yet" is two different pieces of advice, and the page used to
@@ -37,6 +38,7 @@ struct UtilityScreen: View {
     init(
         hasProviders: Bool = true,
         onOpenConnections: @escaping () -> Void = {},
+        query: String = "",
         contributions: ((UsageRange) -> [UtilityContribution])? = nil,
         rows: ((UsageRange) -> [UtilityRow])? = nil,
         open: String? = nil,
@@ -52,6 +54,7 @@ struct UtilityScreen: View {
         model: String? = nil
     ) {
         let made = UtilityModel(
+            query: query,
             open: open,
             cut: cut,
             arranging: arranging,
@@ -89,12 +92,17 @@ struct UtilityScreen: View {
         // A little air under the spend card: the first limit belongs to the list, not to the
         // instrument above it, and 4pt read as one block.
         VStack(alignment: .leading, spacing: 8) {
+            field
+
             // The card's ring tip hangs down over the first limits, and a sibling drawn later
             // paints later: while a slice is lit, the card is the top layer.
             SpendCard(model: model, hasProviders: hasProviders)
-                .raisesOpenChipMenu(base: model.hoveredSlice == nil ? 0 : 2)
+                // Always above the limits: an open chip menu is drawn inside the card, so a
+                // preference that arrives a frame late let the ring and rows print through it.
+                // The card is at the top of the page, so lifting it permanently costs nothing.
+                .zIndex(5)
 
-            if model.rows.isEmpty {
+            if model.shownRows.isEmpty {
                 // A filter that matches nothing is not an empty install: saying "nothing
                 // connected yet" under filters that are switched on is a lie about the one
                 // thing the page is for.
@@ -110,6 +118,57 @@ struct UtilityScreen: View {
         .coordinateSpace(name: "utility")
         .onPreferenceChange(RowFrameKey.self) { rowFrames = $0 }
         .onAppear { model.commitOrderIfNeeded() }
+    }
+
+    // MARK: The field
+
+    /// The same search well the Usage page uses. On this page the row is a connection or a
+    /// card, so the things it can be found by are the connection, the card, the account line,
+    /// a quota window, or a model those windows list.
+    ///
+    /// Full width, but inset by the card's own horizontal step: the filter row below and
+    /// the ring card both sit six points in from the page gutter on each side, so a field
+    /// flush with the gutter overhung them on the left and looked wider than the page it
+    /// belonged to.
+    private static let fieldInset: CGFloat = 6
+
+    private var field: some View {
+        HStack(spacing: 7) {
+            PageGlyph(symbol: "magnifyingglass", size: 12, weight: .medium)
+                .foregroundStyle(PageStyle.ink(theme).opacity(model.query.isEmpty ? 0.34 : 0.55))
+
+            TextField(
+                "",
+                text: $model.query,
+                prompt: Text("Search by connection, card, window or model")
+                    .foregroundStyle(PageStyle.ink(theme).opacity(0.36))
+            )
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(PageStyle.ink(theme))
+            .focused($focused)
+            .onExitCommand { model.query = "" }
+            .onSubmit { focused = false }
+
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: {
+                    PageGlyph(symbol: "xmark.circle.fill", size: 9.5)
+                        .foregroundStyle(PageStyle.ink(theme).opacity(0.38))
+                }
+                .buttonStyle(.plain)
+                .help("Clear search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: PageRowMetrics.control)
+        .background(PageStyle.fill(theme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(PageStyle.ink(theme).opacity(0.06), lineWidth: 0.5)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .padding(.horizontal, Self.fieldInset)
     }
 
     // MARK: Rows
@@ -266,7 +325,11 @@ private struct SpendCard: View {
 
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
-            filters.liftsOpenChipMenu()
+            filters
+                .liftsOpenChipMenu()
+                // The ring below is a sibling, so a menu that is merely inside the lifted row
+                // still needs to outrank it from the frame it opens.
+                .zIndex(5)
 
             HStack(alignment: .top, spacing: 12) {
                 UtilityRing(model: model)
@@ -1829,9 +1892,9 @@ private struct UtilityTipCard<Content: View, Footer: View>: View {
 /// The card that hangs off a control: the page's size, paper, shadow and position.
 ///
 /// It lives here because four controls open one and each had grown its own copy of these
-/// twenty lines. It hangs off the top edge of whatever it explains, at the width the page uses.
+/// twenty lines. It hangs below whatever it explains, at the width the page uses.
 /// Drawn whether or not it is open, because a conditional overlay's alignment guide comes from
-/// the empty branch, which centred the card on the control instead of hanging it off the top.
+/// the empty branch, which centred the card on the control instead of hanging it below.
 private struct UtilityCardChrome<Card: View>: View {
     @Environment(\.passyTheme) private var theme
     var open: Bool
@@ -1860,7 +1923,7 @@ private struct UtilityCardChrome<Card: View>: View {
                     .strokeBorder(PageStyle.rule(theme), lineWidth: 1)
             )
             .offset(x: 8)
-            .alignmentGuide(.top) { $0[.bottom] + 6 }
+            .alignmentGuide(.top) { $0[.top] - 6 }
             .opacity(open ? 1 : 0)
             // The card is part of its target, not a picture of it: the pointer has to be able
             // to rest on it and the wheel has to reach the list inside it. Closed it stays out
@@ -2176,6 +2239,8 @@ final class UtilityModel {
     }
 
     var cut: UtilityCut = .model
+    /// What the person typed into the page's search field.
+    var query = ""
     var cardSel: Set<String> = []
     var providerSel: Set<String> = []
     var modelSel: Set<String> = []
@@ -2183,7 +2248,7 @@ final class UtilityModel {
     /// Whether any chip is narrowing the page. Two different empty pages wear the same
     /// instrument, and the sentence under it has to know which one it is on.
     var isFiltered: Bool {
-        !cardSel.isEmpty || !providerSel.isEmpty || !modelSel.isEmpty
+        !searchTerm.isEmpty || !cardSel.isEmpty || !providerSel.isEmpty || !modelSel.isEmpty
     }
 
     /// The slice a pointer is on, from either drawing: the arc or its row in the list.
@@ -2320,6 +2385,7 @@ final class UtilityModel {
     var previewCap: String?
 
     init(
+        query: String = "",
         open: String? = nil,
         cut: String? = nil,
         arranging: Bool = false,
@@ -2333,11 +2399,12 @@ final class UtilityModel {
         liveContributions: [UtilityContribution] = [],
         liveRows: [UtilityRow] = []
     ) {
+        self.query = query
         // Set before anything reads it, and straight into the backing store: a capture's
         // window is a photograph, not a preference.
         rangeValue = range.flatMap(UsageRange.init(rawValue:))
             ?? UsageRange.stored(UsageRange.utilityKey)
-            ?? .allTime
+            ?? .last7Days
         // The design's own numbers are for captures only. What the page draws in the app is
         // what the gateway recorded: the ring and its headline come from the ledger, and a
         // row only exists for a provider that is actually connected.
@@ -2605,17 +2672,50 @@ final class UtilityModel {
     }
 
     func clearFilters() {
+        query = ""
         cardSel = []
         providerSel = []
         modelSel = []
         dismissPopup()
     }
 
+    private var searchTerm: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func matches(_ text: String, _ term: String) -> Bool {
+        text.lowercased().contains(term)
+    }
+
+    private func rowMatches(_ row: UtilityRow, _ term: String) -> Bool {
+        matches(row.name, term)
+            || matches(row.plan, term)
+            || row.windows.contains { window in
+                matches(window.label, term)
+                    || window.models.contains { matches($0.name, term) }
+            }
+            || (row.month?.models.contains { matches($0.name, term) } ?? false)
+            || row.models.contains { matches($0.name, term) }
+    }
+
+    /// The limits the list draws: narrowed by the search field and by the chips.
+    var shownRows: [UtilityRow] {
+        let term = searchTerm
+        guard !term.isEmpty else { return rows }
+        return rows.filter { rowMatches($0, term) }
+    }
+
     private var visible: [UtilityContribution] {
-        contributions.filter { contribution in
+        let term = searchTerm
+        return contributions.filter { contribution in
             (cardSel.isEmpty || cardSel.contains(contribution.card))
                 && (providerSel.isEmpty || providerSel.contains(contribution.provider))
                 && (modelSel.isEmpty || modelSel.contains(contribution.model))
+                && (term.isEmpty
+                    || matches(contribution.model, term)
+                    || matches(contribution.provider, term)
+                    || matches(contribution.card, term)
+                    || (contribution.card.isEmpty && matches("Unassigned", term)))
         }
     }
 
@@ -2752,7 +2852,7 @@ final class UtilityModel {
     /// The rows as drawn: data order until something is dragged, then that order, with unseen
     /// rows at the bottom so an account connected later appears at the end.
     var orderedRows: [UtilityRow] {
-        let ranked = rows.filter { !hidden.contains($0.id) || arranging }
+        let ranked = shownRows.filter { !hidden.contains($0.id) || arranging }
         return ranked.sorted { lhs, rhs in
             let l = order.firstIndex(of: lhs.id) ?? Int.max
             let r = order.firstIndex(of: rhs.id) ?? Int.max

@@ -26,6 +26,11 @@ struct ModelsScreen: View {
     /// The gateway, when there is one. Without it the page draws the design's own catalogue,
     /// which is what every screenshot in this repo was taken against.
     var api: PassyClient?
+    /// The live cards and connections, so a row can tell which card routes it and copy that
+    /// card's key, and the one gateway URL an agent is handed.
+    var cards: [GatewaySettings.Card] = []
+    var providers: [GatewaySettings.Provider] = []
+    var gatewayURL: String? = nil
     /// The panel's own vision toggle, shared with the eye beside the page count. Without it
     /// this page would keep a second copy of one filter, and the eye in the header would look
     /// broken because it flipped the other one.
@@ -37,6 +42,7 @@ struct ModelsScreen: View {
     /// A capture can fill the search field, which is otherwise a filter only a keystroke can
     /// reach: `--models-search codex` is how a row far down a hundred-model list is photographed.
     var initialQuery: String = ""
+    var onCounts: ((Int, Int) -> Void)? = nil
     @State private var seededQuery = false
     @State private var cardSel: Set<String> = []
     @State private var providerSel: Set<String> = []
@@ -53,15 +59,70 @@ struct ModelsScreen: View {
     private var rows: [ModelRow] {
         let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
         return model.rows.filter { row in
-            (cardSel.isEmpty || cardSel.contains(row.card))
+            (cardSel.isEmpty || !cardSel.isDisjoint(with: Set(routingCardNames(for: row))))
                 && (providerSel.isEmpty
                     || !providerSel.isDisjoint(with: Set(row.providers ?? [row.providerLabel])))
                 && (!visionOnly || (row.spec?.vision ?? false))
                 // Wider than the prototype, which matched the name and nothing else: a list
                 // whose rows plainly say "OpenAI" and "you@example.com" has to answer for the
                 // words it prints (§7.3).
-                && (needle.isEmpty || row.searchText.contains(needle))
+                && (needle.isEmpty
+                    || row.searchText.contains(needle)
+                    || routingCardNames(for: row).contains { $0.lowercased().contains(needle) })
         }
+    }
+
+    private func modelKey(_ id: String) -> String {
+        (id.split(separator: "/").last.map(String.init) ?? id).lowercased()
+    }
+
+    private var visibleModelCount: Int {
+        Set(rows.map { modelKey($0.id) }).count
+    }
+
+    private var totalModelCount: Int {
+        Set(model.rows.map { modelKey($0.id) }).count
+    }
+
+    // MARK: Cards a row routes through
+
+    /// A card that names no providers reaches every connection, and one that names providers
+    /// reaches the connections serving the row. Both are how the gateway reads a card.
+    private var activeCards: [GatewaySettings.Card] {
+        cards.filter { $0.archived != true }
+    }
+
+    /// The connection ids behind a row. The gateway sends them with each route; a cached row
+    /// from before that field existed falls back to the live connections by name.
+    private func connectionIDs(for row: ModelRow) -> Set<String> {
+        if let ids = row.connectionIDs, !ids.isEmpty { return Set(ids) }
+        let names = row.providers ?? [row.providerLabel]
+        return Set(
+            providers.filter { names.contains($0.name) || names.contains($0.id) }.map(\.id)
+        )
+    }
+
+    private func routingCards(for row: ModelRow) -> [GatewaySettings.Card] {
+        let ids = connectionIDs(for: row)
+        return activeCards.filter { card in
+            let scoped = card.providers ?? []
+            return scoped.isEmpty || !ids.isDisjoint(with: Set(scoped))
+        }
+    }
+
+    private func routingCardNames(for row: ModelRow) -> [String] {
+        let names = routingCards(for: row).map(\.name)
+        return names.isEmpty ? ["Unassigned"] : names
+    }
+
+    /// Every active card, plus the bucket for a model no card routes.
+    private var cardOptions: [String] {
+        var options: [String] = []
+        for card in activeCards where !options.contains(card.name) { options.append(card.name) }
+        if model.rows.contains(where: { routingCards(for: $0).isEmpty }) {
+            options.append("Unassigned")
+        }
+        return options
     }
 
     var body: some View {
@@ -125,6 +186,12 @@ struct ModelsScreen: View {
             await model.load(api)
             loading = false
         }
+        .onChange(of: visibleModelCount, initial: true) { _, count in
+            onCounts?(count, totalModelCount)
+        }
+        .onChange(of: totalModelCount) { _, _ in
+            onCounts?(visibleModelCount, totalModelCount)
+        }
     }
 
     // MARK: Filters
@@ -147,7 +214,7 @@ struct ModelsScreen: View {
         HStack(spacing: 6) {
             PageSearchField(text: $query, placeholder: "Search models", width: PageSearchField.listWidth)
 
-            PageFilterChip(label: "Card", values: cardSel, options: model.cardOptions) {
+            PageFilterChip(label: "Card", values: cardSel, options: cardOptions) {
                 cardSel = $0
             }
             // A connection that answered with nothing is still a connection, so it belongs
@@ -192,6 +259,9 @@ struct ModelsScreen: View {
                 ModelLine(
                     row: row,
                     on: model.isOn(row.id),
+                    keyCards: routingCards(for: row),
+                    preferredCardName: cardSel.count == 1 ? cardSel.first : nil,
+                    gatewayURL: gatewayURL,
                     toggle: { on in
                         // Every route of the model, not just the one whose name it wears:
                         // leaving a prefixed twin switched on would keep serving a model
@@ -223,7 +293,13 @@ private struct ModelLine: View {
     @Environment(\.passyTheme) private var theme
     var row: ModelRow
     var on: Bool
+    /// The live cards that route this model. One copies and two open a menu of names.
+    var keyCards: [GatewaySettings.Card] = []
+    /// The Card filter narrows the page to one card, so its key is the obvious one to copy.
+    var preferredCardName: String? = nil
+    var gatewayURL: String? = nil
     var toggle: (Bool) -> Void
+    @State private var copied: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -285,12 +361,43 @@ private struct ModelLine: View {
             }
 
             // The account is a second line of the same row, not a second row: close enough
-            // to belong to the name above it, far enough to be read on its own.
-            Text(row.account)
-                .font(.system(size: 10))
-                .foregroundStyle(PageStyle.muted(theme))
-                .lineLimit(1)
-                .padding(.top, 3)
+            // to belong to the name above it, far enough to be read on its own. The link and
+            // copy sit immediately after it on the left, quiet until hovered, so the one page
+            // also copies the gateway URL and the key of the card that routes this model.
+            // Both use the same copy glyph as the model id above, rather than a key of their
+            // own: the account line is about copying things, not about what they are called.
+            HStack(spacing: 2) {
+                Text(row.account)
+                    .font(.system(size: 10))
+                    .foregroundStyle(PageStyle.muted(theme))
+                    .lineLimit(1)
+
+                if gatewayURL != nil {
+                    RowCopyButton(
+                        symbol: copied == "link" ? "checkmark" : "link",
+                        help: "Copy gateway URL",
+                        copied: copied == "link"
+                    ) {
+                        copyGatewayURL()
+                    }
+                }
+
+                if !keyCards.isEmpty {
+                    RowCopyButton(
+                        symbol: copied == "key" ? "checkmark" : "creditcard",
+                        help: keyHelp,
+                        copied: copied == "key",
+                        disclosure: keyCards.count > 1
+                    ) {
+                        if let directCard {
+                            copyCard(directCard)
+                        } else {
+                            showCardKeyMenu()
+                        }
+                    }
+                }
+            }
+            .padding(.top, 3)
         }
         // Dim, and nothing else: the row does not reorder, recede or gain a strikethrough —
         // a list you scan loses your place if touching a row moves it.
@@ -298,6 +405,60 @@ private struct ModelLine: View {
         .padding(.vertical, 8)
         .frame(minHeight: 51, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    /// The card the key icon copies without asking: the one-card filter when it names this
+    /// row, otherwise the only card on the row. Two unfiltered cards ask through a menu.
+    private var directCard: GatewaySettings.Card? {
+        if let preferredCardName,
+           let match = keyCards.first(where: { $0.name == preferredCardName }) {
+            return match
+        }
+        return keyCards.count == 1 ? keyCards[0] : nil
+    }
+
+    private var keyHelp: String {
+        guard let directCard else { return "Copy card key" }
+        return "Copy \(directCard.name) key"
+    }
+
+    private func copyGatewayURL() {
+        guard let gatewayURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(gatewayURL, forType: .string)
+        markCopied("link")
+    }
+
+    private func copyCard(_ card: GatewaySettings.Card) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(card.token, forType: .string)
+        markCopied("key")
+    }
+
+    private func markCopied(_ symbol: String) {
+        copied = symbol
+        Task {
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            if copied == symbol { copied = nil }
+        }
+    }
+
+    /// More than one card routes this row, so the key icon opens their names instead of
+    /// guessing: a copied key has to be the one that reaches this model, not just some card.
+    private func showCardKeyMenu() {
+        let menu = NSMenu()
+        let target = RowCardMenuTarget(cards: keyCards) { card in copyCard(card) }
+        for (index, card) in keyCards.enumerated() {
+            let item = NSMenuItem(
+                title: card.name.isEmpty ? "Unnamed card" : card.name,
+                action: #selector(RowCardMenuTarget.pick(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.representedObject = index
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     private func price(_ symbol: String, _ amount: Double, unit: String) -> some View {
@@ -315,6 +476,62 @@ private struct ModelLine: View {
         .font(.system(size: 10))
         .foregroundStyle(PageStyle.muted(theme))
         .help("\(value) per million \(unit) tokens")
+    }
+}
+
+/// The quiet copy icon on a model's account line: the theme's muted ink until hovered, then
+/// the theme's own ink and a tile. It is the same grammar as the copy beside the model name,
+/// one size smaller, so the row's two lines do not compete.
+private struct RowCopyButton: View {
+    @Environment(\.passyTheme) private var theme
+    var symbol: String
+    var help: String
+    var copied: Bool
+    var disclosure = false
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2.5) {
+                PageGlyph(symbol: symbol, size: symbol == "checkmark" ? 10 : 11, weight: .semibold)
+                if disclosure && !copied {
+                    PageGlyph(symbol: "chevron.down", size: 8.5, weight: .semibold)
+                }
+            }
+                .foregroundStyle(
+                    copied
+                        ? PageStyle.green(theme)
+                        : hovering ? PageStyle.ink(theme) : PageStyle.muted(theme).opacity(0.7)
+                )
+                .frame(width: disclosure && !copied ? 29 : 18, height: 18)
+                .background(
+                    hovering ? PageStyle.fill(theme) : .clear,
+                    in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+/// The target for the card-name menu the key icon opens on a row routed by more than one
+/// card. A menu item needs an object to send to, and a view is a value.
+private final class RowCardMenuTarget: NSObject {
+    private let cards: [GatewaySettings.Card]
+    private let onPick: (GatewaySettings.Card) -> Void
+
+    init(cards: [GatewaySettings.Card], onPick: @escaping (GatewaySettings.Card) -> Void) {
+        self.cards = cards
+        self.onPick = onPick
+    }
+
+    @objc func pick(_ sender: NSMenuItem) {
+        guard let index = sender.representedObject as? Int,
+              cards.indices.contains(index) else { return }
+        onPick(cards[index])
     }
 }
 
@@ -350,10 +567,11 @@ struct ModelRow: Identifiable, Equatable, Codable {
     var providers: [String]?
     /// The connection's alias, from the connection's own name.
     var connectionAlias: String?
+    /// The connection rows that serve this model. A card names connection ids, so this is
+    /// what lets a row find the cards that route it.
+    var connectionIDs: [String]? = nil
     /// Who pays: the plan with its account, a key's name, or the provider's own name.
     var account: String
-    /// Which card routes this provider. `Unassigned` when none does.
-    var card: String
     var spec: ModelSpec?
     /// The other ids this row stands for. A router lists one model once per route
     /// (`claude-haiku-4-5`, `aws-bedrock/claude-haiku-4-5`), and drawn literally that is the
@@ -366,7 +584,7 @@ struct ModelRow: Identifiable, Equatable, Codable {
 
     /// What the search sees: everything the row prints, which is what a person types.
     var searchText: String {
-        [id, providerLabel, account, card].joined(separator: " ").lowercased()
+        [id, providerLabel, account].joined(separator: " ").lowercased()
     }
 }
 
@@ -434,15 +652,6 @@ final class ModelsModel {
         .sorted()
     }
 
-    /// Every card, plus the bucket for a model no card routes — the answer that says nothing
-    /// is routing it, which is worth being able to filter to.
-    var cardOptions: [String] {
-        let present = rows.reduce(into: [String]()) { list, row in
-            if !list.contains(row.card) { list.append(row.card) }
-        }
-        return present.isEmpty ? [] : present
-    }
-
     // MARK: Gateway
 
     /// Reads the catalogue the gateway routes to. `/v1/catalogue` is the panel's view of
@@ -474,6 +683,7 @@ final class ModelsModel {
         // had connected to that route.
         var detail: [String: String] = [:]
         var planSlugs: Set<String> = []
+        var connectionIDsByName: [String: String] = [:]
         if let providers = try? await api.providers() {
             // A plan, not merely a login. Antigravity signs in with a Google account and
             // reports no plan, and calling its models "included" claimed a price somebody
@@ -488,6 +698,9 @@ final class ModelsModel {
                 planSlugs.insert(provider.provider)
             }
             for provider in providers {
+                if !provider.id.isEmpty, !provider.name.isEmpty {
+                    connectionIDsByName[provider.name] = provider.id
+                }
                 // A plan reads as the plan and the address it belongs to — "Max
                 // (you@example.com)" — because two connections of one vendor are told apart by
                 // whose they are, not by the label the row was saved with.
@@ -545,6 +758,14 @@ final class ModelsModel {
                 let accountParts = [connection, detail[connection]]
                     .compactMap { $0 }
                     .filter { !$0.isEmpty }
+                let connectionIDs: [String]
+                if let id = first?.connectionId, !id.isEmpty {
+                    connectionIDs = [id]
+                } else if let id = connectionIDsByName[connection] {
+                    connectionIDs = [id]
+                } else {
+                    connectionIDs = []
+                }
                 loadedBuilt.append(ModelRow(
                     id: named.id,
                     listingKey: listingKey,
@@ -559,10 +780,10 @@ final class ModelsModel {
                         : connection,
                     providers: serving,
                     connectionAlias: serving.first.map(ModelsModel.alias(for:)),
+                    connectionIDs: connectionIDs.isEmpty ? nil : connectionIDs,
                     account: accountParts.reduce(into: [String]()) { parts, value in
                         if !parts.contains(value) { parts.append(value) }
                     }.joined(separator: " / "),
-                    card: "Unassigned",
                     spec: ModelsModel.spec(for: entry),
                     aliases: nil,
                     plan: planSlugs.contains(slug)
@@ -807,7 +1028,7 @@ final class ModelsModel {
     // MARK: Seed
 
     /// The catalogue as the design draws it: fourteen models, sorted by name, each with the
-    /// account behind it and the card that routes it.
+    /// account behind it and the connection that serves it.
     ///
     /// This is the prototype's shape written out in Swift. When the page is wired to the
     /// gateway the rows come from `/v1/models` (ids and capabilities) plus the price table
@@ -817,72 +1038,72 @@ final class ModelsModel {
     static let catalogue: [ModelRow] = [
         ModelRow(
             id: "claude-haiku-4.5", mark: "claude", providerLabel: "Claude",
-            account: "Claude Max (you@example.com)", card: "Production",
+            account: "Claude Max (you@example.com)",
             spec: ModelSpec(context: 200_000, vision: true, input: 1, output: 5)
         ),
         ModelRow(
             id: "claude-opus-4.1", mark: "claude", providerLabel: "Claude",
-            account: "Claude Max (you@example.com)", card: "Production",
+            account: "Claude Max (you@example.com)",
             spec: ModelSpec(context: 200_000, vision: true, input: 15, output: 75)
         ),
         ModelRow(
             id: "claude-sonnet-4.5", mark: "claude", providerLabel: "Claude",
-            account: "Claude Max (you@example.com)", card: "Production",
+            account: "Claude Max (you@example.com)",
             spec: ModelSpec(context: 200_000, vision: true, input: 3, output: 15)
         ),
         ModelRow(
             id: "cursor-fast", mark: "cursor", providerLabel: "Cursor",
-            account: "Cursor", card: "Unassigned",
+            account: "Cursor",
             spec: ModelSpec(context: 128_000, vision: true, input: 1.25, output: 10)
         ),
         ModelRow(
             id: "cursor-slow", mark: "cursor", providerLabel: "Cursor",
-            account: "Cursor", card: "Unassigned",
+            account: "Cursor",
             spec: ModelSpec(context: 128_000, vision: false, input: 2.5, output: 20)
         ),
         ModelRow(
             id: "deepseek-v3.2", mark: "commandcode", providerLabel: "Command Code",
-            account: "Command Code Pro (you@example.com)", card: "Unassigned",
+            account: "Command Code Pro (you@example.com)",
             spec: ModelSpec(context: 164_000, vision: false, input: 0.28, output: 0.42)
         ),
         ModelRow(
             id: "glm-4.6", mark: "opencode", providerLabel: "OpenCode",
-            account: "OpenCode", card: "Unassigned",
+            account: "OpenCode",
             spec: ModelSpec(context: 200_000, vision: false, input: 0.6, output: 2.2)
         ),
         ModelRow(
             id: "gpt-5", mark: "openai", providerLabel: "OpenAI",
-            account: "Codex Pro (you@example.com)", card: "Unassigned",
+            account: "Codex Pro (you@example.com)",
             spec: ModelSpec(context: 400_000, vision: true, input: 1.25, output: 10)
         ),
         ModelRow(
             id: "gpt-5-codex", mark: "openai", providerLabel: "OpenAI",
-            account: "Codex Pro (you@example.com)", card: "Unassigned",
+            account: "Codex Pro (you@example.com)",
             spec: ModelSpec(context: 400_000, vision: true, input: 1.25, output: 10)
         ),
         ModelRow(
             id: "kimi-k2-thinking", mark: "commandcode", providerLabel: "Command Code",
-            account: "Command Code Pro (you@example.com)", card: "Unassigned",
+            account: "Command Code Pro (you@example.com)",
             spec: ModelSpec(context: 256_000, vision: false, input: 0.6, output: 2.5)
         ),
         ModelRow(
             id: "minimax-m2", mark: "commandcode", providerLabel: "Command Code",
-            account: "Command Code Pro (you@example.com)", card: "Unassigned",
+            account: "Command Code Pro (you@example.com)",
             spec: ModelSpec(context: 204_000, vision: false, input: 0.3, output: 1.2)
         ),
         ModelRow(
             id: "o4-mini", mark: "openai", providerLabel: "OpenAI",
-            account: "Codex Pro (you@example.com)", card: "Unassigned",
+            account: "Codex Pro (you@example.com)",
             spec: ModelSpec(context: 200_000, vision: true, input: 1.1, output: 4.4)
         ),
         ModelRow(
             id: "qwen3-coder", mark: "opencode", providerLabel: "OpenCode",
-            account: "OpenCode", card: "Unassigned",
+            account: "OpenCode",
             spec: ModelSpec(context: 256_000, vision: false, input: 0.3, output: 1.2)
         ),
         ModelRow(
             id: "qwen3-max", mark: "commandcode", providerLabel: "Command Code",
-            account: "Command Code Pro (you@example.com)", card: "Unassigned",
+            account: "Command Code Pro (you@example.com)",
             spec: ModelSpec(context: 256_000, vision: false, input: 1.2, output: 6)
         ),
     ]

@@ -363,6 +363,7 @@ enum UsageTokenHue {
 enum UsageRange: String, CaseIterable, Identifiable {
     case today = "Today"
     case yesterday = "Yesterday"
+    case last7Days = "Last 7 days"
     case thisWeek = "This week"
     case lastWeek = "Last week"
     case thisMonth = "This month"
@@ -403,6 +404,7 @@ enum UsageRange: String, CaseIterable, Identifiable {
         switch self {
         case .today: "today"
         case .yesterday: "yesterday"
+        case .last7Days: "last 7 days"
         case .thisWeek: "this week"
         case .lastWeek: "last week"
         case .thisMonth: "this month"
@@ -420,7 +422,7 @@ enum UsageRange: String, CaseIterable, Identifiable {
     var span: Span {
         switch self {
         case .today, .yesterday: .hour
-        case .thisWeek, .lastWeek, .thisMonth, .lastMonth: .day
+        case .last7Days, .thisWeek, .lastWeek, .thisMonth, .lastMonth: .day
         case .thisYear, .lastYear, .allTime: .month
         }
     }
@@ -438,6 +440,8 @@ enum UsageRange: String, CaseIterable, Identifiable {
             return [today]
         case .yesterday:
             return [add(-1, today)]
+        case .last7Days:
+            return UsageRange.step(from: add(-6, today), to: today, add: add)
         case .thisWeek:
             return UsageRange.step(from: monday, to: today, add: add)
         case .lastWeek:
@@ -464,7 +468,7 @@ enum UsageRange: String, CaseIterable, Identifiable {
             switch self {
             case .today, .yesterday:
                 return UsageClock.monthDay(first, calendar)
-            case .thisWeek, .lastWeek, .allTime:
+            case .last7Days, .thisWeek, .lastWeek:
                 return first == last
                     ? UsageClock.monthDay(first, calendar)
                     : "\(UsageClock.monthDay(first, calendar)) to \(UsageClock.monthDay(last, calendar))"
@@ -472,6 +476,10 @@ enum UsageRange: String, CaseIterable, Identifiable {
                 return UsageClock.monthName(first, calendar)
             case .lastMonth:
                 return UsageClock.monthName(first, calendar)
+            case .allTime:
+                let start = UsageClock.monthName(first, calendar)
+                let end = UsageClock.monthName(last, calendar)
+                return start == end ? start : "\(start) to \(end)"
             case .thisYear, .lastYear:
                 return UsageClock.yearLabel(first, calendar)
             }
@@ -480,6 +488,9 @@ enum UsageRange: String, CaseIterable, Identifiable {
         switch self {
         case .today: return UsageClock.monthDay(today, calendar)
         case .yesterday: return UsageClock.monthDay(UsageClock.add(-1, today, calendar), calendar)
+        case .last7Days:
+            return UsageClock.monthDay(UsageClock.add(-6, today, calendar), calendar)
+                + " to " + UsageClock.monthDay(today, calendar)
         case .thisWeek: return UsageClock.monthDay(UsageClock.monday(of: today, calendar), calendar)
             + " to " + UsageClock.monthDay(today, calendar)
         case .lastWeek:
@@ -1025,7 +1036,7 @@ final class UsageModel {
         calendar: Calendar = .current
     ) {
         self.query = query
-        self.rangeValue = range ?? UsageRange.stored() ?? .today
+        self.rangeValue = range ?? UsageRange.stored() ?? .last7Days
         self.fixedRequests = requests
         self.cards = cards
         self.endpoints = endpoints
@@ -1349,30 +1360,8 @@ final class UsageModel {
             }
             return (dayBuckets(days), .day)
         case .month:
-            // All time has to pick its own grain. It was always months, so a fortnight of
-            // history drew one bar for the whole period and half the plot was empty. When the
-            // rows fit in a two-month plot the days themselves are the chart; months only
-            // when the history is long enough to need them.
-            if range == .allTime, let days = allTimeDays(), days.count <= 62 {
-                return (dayBuckets(days), .day)
-            }
             return (monthBuckets(), .month)
         }
-    }
-
-    /// Every day from the first row to the last, once, for an all-time chart short enough
-    /// to read day by day.
-    private func allTimeDays() -> [Date]? {
-        let days = rows.map(\.day)
-        guard let first = days.min(), let last = days.max() else { return nil }
-        var out: [Date] = []
-        var day = UsageClock.startOfDay(first, calendar)
-        let end = UsageClock.startOfDay(last, calendar)
-        while day <= end, out.count < 400 {
-            out.append(day)
-            day = UsageClock.add(1, day, calendar)
-        }
-        return out
     }
 
     private func hourBuckets() -> [UsageBucket] {

@@ -331,7 +331,6 @@ private struct ChipMenuModifier<Menu: View>: ViewModifier {
                     // card wants to start, so a clamped menu still points its dip at the chip
                     // it belongs to.
                     .offset(x: cardX - chip.minX, y: menuY)
-                    .transition(.opacity)
                 }
             }
             // A copy of the menu, laid out at its natural width and never drawn: the width a
@@ -356,7 +355,6 @@ private struct ChipMenuModifier<Menu: View>: ViewModifier {
             }
             .onPreferenceChange(ChipMenuWidthKey.self) { measured = $0 }
             .onPreferenceChange(ChipMenuHeightKey.self) { menuHeight = $0 }
-            .animation(.easeOut(duration: 0.12), value: isOpen)
             .preference(key: ChipMenuOpenKey.self, value: isOpen)
     }
 

@@ -1902,7 +1902,7 @@ final class UsageStore {
             Task { await loadRange() }
         }
     }
-    private var usageRangeValue: UsageRange = UsageRange.stored() ?? .allTime
+    private var usageRangeValue: UsageRange = UsageRange.stored() ?? .last7Days
 
     /// "Nov 1 to Nov 13" when the calendar set one, the preset's own words otherwise.
     var windowLabel: String {
