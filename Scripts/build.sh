@@ -110,8 +110,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key>      <string>Passy Mi</string>
     <key>CFBundleIdentifier</key>      <string>ai.passy.bar</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
-    <key>CFBundleShortVersionString</key> <string>0.0.6</string>
-    <key>CFBundleVersion</key>         <string>6</string>
+    <key>CFBundleShortVersionString</key> <string>0.0.7</string>
+    <key>CFBundleVersion</key>         <string>7</string>
     <key>LSMinimumSystemVersion</key>  <string>14.0</string>
     <!-- LSUIElement is what makes this a menubar app: no Dock icon,
          no ⌘-Tab entry, no app menu. -->
