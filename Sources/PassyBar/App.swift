@@ -25,6 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var captureTo: String?
     private var backdropWindow: NSWindow?
     private var statusMenu: StatusMenuController?
+    /// When the transient popover last began closing. A click on the status item while the
+    /// popover is open closes it on mouse-down, and the mouse-up action used to see a closed
+    /// popover and open it again. Ignore that same click.
+    private var popoverClosedAt = CFAbsoluteTimeGetCurrent() - 1
     /// The local gateway. One controller for the process, not for the popover: the
     /// popover is rebuilt whenever it opens, and a gateway that restarted with it would
     /// lose its port and drop every agent's next request.
@@ -599,9 +603,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func statusItemClicked() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             showStatusMenu()
+        } else if !popover.isShown, CFAbsoluteTimeGetCurrent() - popoverClosedAt < 0.25 {
+            return
         } else {
             toggle()
         }
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        popoverClosedAt = CFAbsoluteTimeGetCurrent()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popoverClosedAt = CFAbsoluteTimeGetCurrent()
     }
 
     /// The status item's right-click menu, drawn by the app.
