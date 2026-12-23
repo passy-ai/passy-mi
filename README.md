@@ -1,5 +1,10 @@
 # Passy Mi
 
+Passy Mi is a local private gateway with minimal impact on your machine, combine multiple subscriptions (even login ones like Codex, Antigrativity and Claude), per usage providers and trace endpoints right from your own machine,
+Into simple cards with an API key, track your usage and analyse your history. Stop swapping keys in terminals and config files.
+
+Passy Mi will forever be free and yours!
+
 <p align="center">
   <a href="screenshots/utility.png"><img src="screenshots/utility.png" alt="Passy Mi Utility screen" width="760"></a>
 </p>
